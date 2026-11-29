@@ -14,7 +14,7 @@ COPY pnpm-workspace.yaml ./
 COPY page/ ./page/
 
 # Install dependencies (skip git hooks setup in Docker)
-RUN npm install --global @nubjs/nub@0.7.5
+RUN npm install --global @nubjs/nub@0.11.3
 RUN nub install --frozen-lockfile --ignore-scripts
 
 # Copy source code
@@ -27,7 +27,7 @@ RUN nub run build-dist
 FROM ${NODE_SLIM_IMAGE} AS test
 
 RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
-RUN npm install --global @nubjs/nub@0.7.5
+RUN npm install --global @nubjs/nub@0.11.3
 
 # Create a non-root user for testing
 RUN groupadd -g 1001 testuser && \

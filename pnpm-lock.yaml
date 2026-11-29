@@ -180,8 +180,8 @@ importers:
   .:
     devDependencies:
       '@nubjs/nub':
-        specifier: 0.10.0
-        version: 0.10.0
+        specifier: 0.11.3
+        version: 0.11.3
       '@scriptc/runtime-linux-arm64-musl':
         specifier: 0.4.14
         version: 0.4.14
@@ -673,52 +673,52 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@nubjs/nub-darwin-arm64@0.10.0':
-    resolution: {integrity: sha512-RN9vuHND8MUp5BXFkihBzSU2E8442+z65S4LTdGnwvyjcklmUq2dGqBc8P8pspjdyl4rmQsPHLktL+8naRsD8A==}
+  '@nubjs/nub-darwin-arm64@0.11.3':
+    resolution: {integrity: sha512-edrq8hGT5uzgQf0ptHfUBzhMb4tny9lCRRk/hS/bdeR3FHT+RYyE75322A//p5AaiasWc8XU5nq6JicGUOCBnQ==}
     cpu: [arm64]
     os: [darwin]
 
-  '@nubjs/nub-darwin-x64@0.10.0':
-    resolution: {integrity: sha512-HLE3WIvf7/HznjvyQcATDLOgpqJvU4qgjiRlXRL75EkCngb3LSyuED1IsJPWgRpaJc4xTLXLPwAWJ1vj0y+TWw==}
+  '@nubjs/nub-darwin-x64@0.11.3':
+    resolution: {integrity: sha512-5W2iWcPvDh52yNilubMMyH7y6Sk6goyPemDNcnRiqCnfpOmI5rHZv1zFLN3JiWRhdKX6JKzJo5tJH2HMcnjxLw==}
     cpu: [x64]
     os: [darwin]
 
-  '@nubjs/nub-linux-arm64-musl@0.10.0':
-    resolution: {integrity: sha512-gaDFyj9EmpeBPHylIl7+FYliKouL8bglrvbw5pVeqGIWlBY6YAPiE+ETbxaVpJ/GSJQCySUhvPy3aNzRo8v1tg==}
+  '@nubjs/nub-linux-arm64-musl@0.11.3':
+    resolution: {integrity: sha512-VhbdD8CfEX1bAqVIPvGkX3MeZqry0Wdz1GgYnC/Q2RBZ8KtDTc+8DovEN/1vJ5IyUjh7J1I8wHyw3xAieAVSKQ==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@nubjs/nub-linux-arm64@0.10.0':
-    resolution: {integrity: sha512-ZDu9WBIi7YDnM3IzKHvb7HJYJZozrpASlizQSZhO6/i2J/VbzivOoiT923I+GIuPgCA+c2LEhKuqN/5p2TTmUA==}
+  '@nubjs/nub-linux-arm64@0.11.3':
+    resolution: {integrity: sha512-vr8V5YTRpI4e4+8wOcXFtLImMBcDc+u77vv5UTWPwR2rPOmoN0yFjlB5nzW6RXVtV7EiOaAecR2CVUxyN3Hlkg==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@nubjs/nub-linux-x64-musl@0.10.0':
-    resolution: {integrity: sha512-JDo5vq44M5j7vdsatTP1DBggYAC7H6FGM5aAiGVCK6hjI5E+bicTPFf58oAWq4Ad3Tmadq6PUOhTkMZRgaA+Aw==}
+  '@nubjs/nub-linux-x64-musl@0.11.3':
+    resolution: {integrity: sha512-ZDmXYQ4dm62Td+s9lS+tAWOov6K5Vk2YkYoMFk1Kv3/tUOtjvTQp72znGF2nLOYBiF68HRDHQ0+fCnPF4kY8qw==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@nubjs/nub-linux-x64@0.10.0':
-    resolution: {integrity: sha512-rdsgulvvPSr3E/flc2Rqa2MsUVXVg5o6gLfi7EX+cC9DwYQ/0QN7S0BLe4BNsEWCSE3S90tHBSGz3d+fZnvbsw==}
+  '@nubjs/nub-linux-x64@0.11.3':
+    resolution: {integrity: sha512-doAMxlnwQnz9AQ+b1OePQL+giTq8OEqRbKPRxXA7rFCIWOwdkn3Cg+sxw9xlihyeaI2HzWfK/QjqLN4+SW4ooA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@nubjs/nub-win32-arm64@0.10.0':
-    resolution: {integrity: sha512-Z7IIc+eS9DzNhfmzyS1YUDY4phjFWAkpudYvBZ4ymTEYgQpf5QDHlQpn46Bs6p5P8XcxYeesgib3nI57g2irDQ==}
+  '@nubjs/nub-win32-arm64@0.11.3':
+    resolution: {integrity: sha512-rQxevymADJzyiYn4srGYr18yz+NIIwi1GmJCzwsLUGPX5a39VAIElFgViKEibOxnWaEXH6Ok7iVU8rJyoCLIPA==}
     cpu: [arm64]
     os: [win32]
 
-  '@nubjs/nub-win32-x64@0.10.0':
-    resolution: {integrity: sha512-1yFcLHlIvGv0WvCxdW2h1V1FTMq5+5NAzJzIj85/0/CIq07wJFXnJi1fnTl7EG7vX8uqB3/9hFE1qHNY8x2FuA==}
+  '@nubjs/nub-win32-x64@0.11.3':
+    resolution: {integrity: sha512-kZUMuhYhXNin3ATmJclcgm9GibzTk6BKVmroYIxOr9S9tq5Vw3piBstKwvgxDeiYxR31v/J/YhkB9RLPkAsb4A==}
     cpu: [x64]
     os: [win32]
 
-  '@nubjs/nub@0.10.0':
-    resolution: {integrity: sha512-f2ovx4eAQt7N5aKcQ/pixrDksS5VpDFLX9/qWnPWBsoem7G3BYre2SkpdCyL3AuYnPp7xpHq5G4Rp02mOvWNZA==}
+  '@nubjs/nub@0.11.3':
+    resolution: {integrity: sha512-3sN2phWcMSWnQ49MSOwPSZzPXLRkjGV5ON+9yZ06o1E7/3Ebdd3kSHCGvF7n46LvXOjgqP9a/Ibt50jF5/SOBg==}
     engines: {node: '>=18.19.0'}
     hasBin: true
 
@@ -3911,40 +3911,40 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.3
 
-  '@nubjs/nub-darwin-arm64@0.10.0':
+  '@nubjs/nub-darwin-arm64@0.11.3':
     optional: true
 
-  '@nubjs/nub-darwin-x64@0.10.0':
+  '@nubjs/nub-darwin-x64@0.11.3':
     optional: true
 
-  '@nubjs/nub-linux-arm64-musl@0.10.0':
+  '@nubjs/nub-linux-arm64-musl@0.11.3':
     optional: true
 
-  '@nubjs/nub-linux-arm64@0.10.0':
+  '@nubjs/nub-linux-arm64@0.11.3':
     optional: true
 
-  '@nubjs/nub-linux-x64-musl@0.10.0':
+  '@nubjs/nub-linux-x64-musl@0.11.3':
     optional: true
 
-  '@nubjs/nub-linux-x64@0.10.0':
+  '@nubjs/nub-linux-x64@0.11.3':
     optional: true
 
-  '@nubjs/nub-win32-arm64@0.10.0':
+  '@nubjs/nub-win32-arm64@0.11.3':
     optional: true
 
-  '@nubjs/nub-win32-x64@0.10.0':
+  '@nubjs/nub-win32-x64@0.11.3':
     optional: true
 
-  '@nubjs/nub@0.10.0':
+  '@nubjs/nub@0.11.3':
     optionalDependencies:
-      '@nubjs/nub-darwin-arm64': 0.10.0
-      '@nubjs/nub-darwin-x64': 0.10.0
-      '@nubjs/nub-linux-arm64': 0.10.0
-      '@nubjs/nub-linux-arm64-musl': 0.10.0
-      '@nubjs/nub-linux-x64': 0.10.0
-      '@nubjs/nub-linux-x64-musl': 0.10.0
-      '@nubjs/nub-win32-arm64': 0.10.0
-      '@nubjs/nub-win32-x64': 0.10.0
+      '@nubjs/nub-darwin-arm64': 0.11.3
+      '@nubjs/nub-darwin-x64': 0.11.3
+      '@nubjs/nub-linux-arm64': 0.11.3
+      '@nubjs/nub-linux-arm64-musl': 0.11.3
+      '@nubjs/nub-linux-x64': 0.11.3
+      '@nubjs/nub-linux-x64-musl': 0.11.3
+      '@nubjs/nub-win32-arm64': 0.11.3
+      '@nubjs/nub-win32-x64': 0.11.3
 
   '@octokit/auth-token@6.0.0': {}
 

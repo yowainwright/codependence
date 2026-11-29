@@ -190,10 +190,91 @@ describe("NodeJSProvider", () => {
   // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
   describe("writeManifest", () => {
     const tmpDir = join(import.meta.dirname, ".tmp-nodejs-write-test");
+    const dependencySections = [
+      "dependencies",
+      "devDependencies",
+      "peerDependencies",
+      "optionalDependencies",
+    ] as const;
 
     beforeEach(() => {
       rmSync(tmpDir, { recursive: true, force: true });
       mkdirSync(tmpDir, { recursive: true });
+    });
+
+    test("should preserve a manifest without dependency sections", () => {
+      const pkgPath = join(tmpDir, "package.json");
+      const originalPkg = { name: "test-pkg", version: "1.0.0", private: true };
+      writeFileSync(pkgPath, JSON.stringify(originalPkg));
+      const provider = new NodeJSProvider();
+      const manifest = provider.readManifest(pkgPath);
+
+      provider.writeManifest(pkgPath, manifest);
+
+      const updated = JSON.parse(readFileSync(pkgPath, "utf8"));
+      assert.deepStrictEqual(updated, originalPkg);
+    });
+
+    dependencySections.forEach((section) => {
+      test(`should update only ${section} without adding absent sections`, () => {
+        const pkgPath = join(tmpDir, "package.json");
+        const originalPkg = { name: "test-pkg", [section]: { example: "1.0.0" } };
+        writeFileSync(pkgPath, JSON.stringify(originalPkg));
+        const provider = new NodeJSProvider();
+        const manifest = provider.readManifest(pkgPath);
+        manifest[section] = { example: "2.0.0" };
+
+        provider.writeManifest(pkgPath, manifest);
+
+        const updated = JSON.parse(readFileSync(pkgPath, "utf8"));
+        assert.deepStrictEqual(updated, { name: "test-pkg", [section]: { example: "2.0.0" } });
+      });
+    });
+
+    dependencySections.forEach((section) => {
+      test(`should preserve explicitly empty ${section} without adding absent sections`, () => {
+        const pkgPath = join(tmpDir, "package.json");
+        const originalPkg = { name: "test-pkg", [section]: {} };
+        writeFileSync(pkgPath, JSON.stringify(originalPkg));
+        const provider = new NodeJSProvider();
+        const manifest = provider.readManifest(pkgPath);
+
+        provider.writeManifest(pkgPath, manifest);
+
+        const updated = JSON.parse(readFileSync(pkgPath, "utf8"));
+        assert.deepStrictEqual(updated, originalPkg);
+      });
+    });
+
+    dependencySections.forEach((section) => {
+      test(`should add previously absent ${section} containing dependencies`, () => {
+        const pkgPath = join(tmpDir, "package.json");
+        writeFileSync(pkgPath, JSON.stringify({ name: "test-pkg" }));
+        const provider = new NodeJSProvider();
+        const manifest = provider.readManifest(pkgPath);
+        manifest[section] = { example: "1.0.0" };
+
+        provider.writeManifest(pkgPath, manifest);
+
+        const updated = JSON.parse(readFileSync(pkgPath, "utf8"));
+        assert.deepStrictEqual(updated, { name: "test-pkg", [section]: { example: "1.0.0" } });
+      });
+    });
+
+    dependencySections.forEach((section) => {
+      test(`should retain ${section} after removing its last dependency`, () => {
+        const pkgPath = join(tmpDir, "package.json");
+        const originalPkg = { name: "test-pkg", [section]: { example: "1.0.0" } };
+        writeFileSync(pkgPath, JSON.stringify(originalPkg));
+        const provider = new NodeJSProvider();
+        const manifest = provider.readManifest(pkgPath);
+        manifest[section] = {};
+
+        provider.writeManifest(pkgPath, manifest);
+
+        const updated = JSON.parse(readFileSync(pkgPath, "utf8"));
+        assert.deepStrictEqual(updated, { name: "test-pkg", [section]: {} });
+      });
     });
 
     test("should write updated dependencies to package.json", async () => {

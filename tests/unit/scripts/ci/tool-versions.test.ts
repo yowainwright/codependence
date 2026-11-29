@@ -129,6 +129,12 @@ describe("scripts/ci/tool-versions", () => {
     assert.strictEqual(parseMiseTool(miseToml, "nub"), "0.7.5");
   });
 
+  test("parseMiseTool reads quoted npm backend keys", () => {
+    const config = '[tools]\n"npm:@nubjs/nub" = "0.11.3"\n';
+
+    assert.strictEqual(parseMiseTool(config, "npm:@nubjs/nub"), "0.11.3");
+  });
+
   test("parseDockerfileArg reads pinned ARG defaults", () => {
     assert.strictEqual(
       parseDockerfileArg(
@@ -229,6 +235,31 @@ describe("scripts/ci/tool-versions", () => {
       ),
       [nodeAlpineImage, nodeAlpineImage],
     );
+  });
+
+  test("resolveToolVersions reads the npm Nub pin", () => {
+    const config = '[tools]\nnode = "26.7.0"\n"npm:@nubjs/nub" = "0.11.3"\n';
+    const versions = resolveVersions({ miseToml: config });
+
+    assert.deepStrictEqual(versions, {
+      nodeAlpineImage,
+      nodeSlimImage,
+      nodeVersion: "26.7.0",
+      nubVersion: "0.11.3",
+    });
+  });
+
+  test("resolveToolVersions prefers the npm Nub pin over the legacy pin", () => {
+    const config = `${miseToml}\n"npm:@nubjs/nub" = "0.11.3"\n`;
+    const versions = resolveVersions({ miseToml: config });
+
+    assert.strictEqual(versions.nubVersion, "0.11.3");
+  });
+
+  test("resolveToolVersions rejects a missing Nub pin", () => {
+    const config = '[tools]\nnode = "26.7.0"\n';
+
+    assertThrows(() => resolveVersions({ miseToml: config }), "Unable to resolve nubVersion");
   });
 
   test("resolveToolVersions prefers explicit env overrides", () => {
@@ -361,7 +392,7 @@ nub = "0.7.5"
       "utf8",
     );
 
-    assert.match(contributing, /npm install --global @nubjs\/nub@0\.7\.5/);
+    assert.match(contributing, /npm install --global @nubjs\/nub@0\.11\.3/);
     const installLink = /^\[nub-install\]: (.+)$/m.exec(contributing);
     assert.ok(installLink);
     assert.strictEqual(installLink[1], "https://nubjs.com/docs/install");

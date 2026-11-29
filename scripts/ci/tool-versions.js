@@ -50,7 +50,9 @@ function pinnedNodeImage({ flavor, image, nodeVersion }) {
 
 export function parseMiseTool(miseToml, toolName) {
   const escapedToolName = toolName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = miseToml.match(new RegExp(`^\\s*${escapedToolName}\\s*=\\s*"([^"]+)"`, "m"));
+  const toolKeyPattern = `(?:"${escapedToolName}"|${escapedToolName})`;
+  const pattern = new RegExp(`^\\s*${toolKeyPattern}\\s*=\\s*"([^"]+)"`, "m");
+  const match = miseToml.match(pattern);
   return match?.[1] ?? "";
 }
 
@@ -70,7 +72,7 @@ export function resolveToolVersions({ env = {}, miseToml, nodeAlpineImage, nodeS
   const dockerNodeVersion =
     env.NODE_DOCKER_VERSION ||
     (env.NODE_ALPINE_IMAGE || env.NODE_SLIM_IMAGE ? nodeVersion : projectNodeVersion);
-  const nubVersion = parseMiseTool(miseToml, "nub");
+  const nubVersion = parseMiseTool(miseToml, "npm:@nubjs/nub") || parseMiseTool(miseToml, "nub");
   const rawNodeAlpineImage = env.NODE_ALPINE_IMAGE || nodeAlpineImage;
   const rawNodeSlimImage = env.NODE_SLIM_IMAGE || nodeSlimImage;
 

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "fs";
 import { validatePackageName } from "../../manifest";
+import { DEP_SECTIONS } from "../../manifest/constants";
 import { exec } from "../../utils/process";
 import { LANGUAGES, NODE_PACKAGE_MANAGERS } from "../constants";
 import type { DependencyProvider, DependencyManifest, ProviderOptions } from "../types";
@@ -81,10 +82,13 @@ export class NodeJSProvider implements DependencyProvider {
     const content = readFileSync(filePath, "utf8");
     const json = JSON.parse(content);
 
-    json.dependencies = manifest.dependencies;
-    json.devDependencies = manifest.devDependencies;
-    json.peerDependencies = manifest.peerDependencies;
-    json.optionalDependencies = manifest.optionalDependencies;
+    DEP_SECTIONS.forEach((section) => {
+      const dependencies = manifest[section];
+      const hasDependencies = Object.keys(dependencies ?? {}).length > 0;
+      const shouldWriteSection = Object.hasOwn(json, section) || hasDependencies;
+      if (!shouldWriteSection) return;
+      json[section] = dependencies;
+    });
 
     writeFileSync(filePath, JSON.stringify(json, null, 2) + "\n");
   }

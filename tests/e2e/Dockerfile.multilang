@@ -21,7 +21,7 @@ COPY pnpm-workspace.yaml ./
 COPY page/ ./page/
 
 # Install Node.js dependencies
-RUN npm install --global @nubjs/nub@0.7.5
+RUN npm install --global @nubjs/nub@0.11.3
 RUN nub install --frozen-lockfile --ignore-scripts
 
 # Copy source code and build
@@ -58,7 +58,7 @@ ENV PATH="$GOPATH/bin:$PATH"
 COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
 
-RUN npm install --global @nubjs/nub@0.7.5
+RUN npm install --global @nubjs/nub@0.11.3
 
 # Create test user
 RUN groupadd -g 1001 testuser && \
