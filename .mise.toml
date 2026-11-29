@@ -1,8 +1,8 @@
 [tools]
 node = "26.7.0"
-nub = "0.7.5"
 shellcheck = "0.11.0"
 shfmt = "3.14.1"
+"npm:@nubjs/nub" = "0.11.3"
 
 [tools."github:yowainwright/shellcheck_legibility"]
 version = "0.3.1"

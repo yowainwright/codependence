@@ -8,7 +8,7 @@ COPY pnpm-lock.yaml ./
 COPY pnpm-workspace.yaml ./
 COPY page/ ./page/
 
-RUN npm install --global @nubjs/nub@0.7.5
+RUN npm install --global @nubjs/nub@0.11.3
 RUN nub install --frozen-lockfile --ignore-scripts
 
 COPY . .
@@ -17,7 +17,7 @@ RUN nub run build-dist
 
 FROM ${NODE_SLIM_IMAGE} AS test
 
-RUN npm install --global @nubjs/nub@0.7.5
+RUN npm install --global @nubjs/nub@0.11.3
 
 RUN groupadd -g 1001 testuser && \
     useradd -r -u 1001 -g testuser -m testuser

@@ -3,10 +3,10 @@
 ## Setup
 
 - Use Node.js 26.
-- Install [Nub 0.7.5][nub-install] from the official `@nubjs/nub` package:
+- Install [Nub 0.11.3][nub-install] from the official `@nubjs/nub` package:
 
   ```sh
-  npm install --global @nubjs/nub@0.7.5
+  npm install --global @nubjs/nub@0.11.3
   ```
 
 - Run `nub install`.
