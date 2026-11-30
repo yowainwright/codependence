@@ -24,11 +24,6 @@ export const escapeRegex = (value: string): string => value.replace(REGEX_SPECIA
 export const createRegexAlternation = (values: readonly string[]): string =>
   values.map(escapeRegex).join("|");
 
-const repeatingPrefixCharacterClass = REPEATING_VERSION_PREFIXES.map(escapeRegex).join("");
-export const VERSION_PREFIX_PATTERN = new RegExp(
-  `^(?:${createRegexAlternation(VERSION_COMPARISON_PREFIXES)}|[${repeatingPrefixCharacterClass}]+|v)`,
-);
-
 export const DEP_SECTIONS = [
   "dependencies",
   "devDependencies",

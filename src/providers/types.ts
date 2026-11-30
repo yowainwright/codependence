@@ -37,7 +37,6 @@ export interface DependencyProvider {
   readonly capabilities: ProviderCapabilities;
 
   getLatestVersion(packageName: string, currentVersion?: string): Promise<string>;
-  getAllVersions(packageName: string): Promise<string[]>;
   readManifest(filePath: string): DependencyManifest;
   writeManifest(filePath: string, manifest: DependencyManifest): void | Promise<void>;
   validatePackageName(packageName: string): boolean;

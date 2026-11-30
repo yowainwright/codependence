@@ -347,9 +347,6 @@ export const selectedCodependencies = (
   return { codependencies: dependencies };
 };
 
-export const workflowSecretExpression = (secretName: string): string =>
-  ["$", `{{ secrets.${secretName} }}`].join("");
-
 export const repositorySecretUrl = (owner: string, name: string): string =>
   `https://github.com/${owner}/${name}/settings/secrets/actions/new`;
 

@@ -29,10 +29,12 @@ jobs:
         with:
           registry-url: "https://registry.npmjs.org"
 
-      - name: Setup shell legibility
+      - name: Setup project linters
         uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
-          install_args: github:yowainwright/shellcheck_legibility shellcheck shfmt
+          install_args: >-
+            github:yowainwright/shellcheck_legibility shellcheck shfmt
+            github:yowainwright/src-lint github:yowainwright/fs-lint
 
       - name: Validate release version
         env:

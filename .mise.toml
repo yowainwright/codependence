@@ -12,3 +12,21 @@ macos-x64 = { checksum = "sha256:1fea29d94b6419f56801ff58dd9a8d156e88f21702d325a
 macos-arm64 = { checksum = "sha256:1aabd1c8ca0d45002eaaae850279c565be5f8c5b2299b0f50f93c8d8290c6e46" }
 linux-x64 = { checksum = "sha256:82cb4dee7b70947e719f59afeb89a98c03558e1810cf29e6503f0178f74e36bc" }
 linux-arm64 = { checksum = "sha256:690e9c8e510c3327138e4e4911e1845c16c2722a3a66f64f275572b03e8a651f" }
+
+[tools."github:yowainwright/src-lint"]
+version = "0.2.0"
+
+[tools."github:yowainwright/src-lint".platforms]
+macos-x64 = { checksum = "sha256:50890f899a8fd5c4a39d8dd82398469a5c4b5f84b92e7b04ff12dd313edebd91" }
+macos-arm64 = { checksum = "sha256:7c113fc44136549a9a37c3c00df6f3c1a134ab38076e85b5c2d0c00930d3147d" }
+linux-x64 = { checksum = "sha256:a1e5f86fc157cfc22d004f57311f2d3d7e35249f1383bd2dcdcd36bf6e2006f5" }
+linux-arm64 = { checksum = "sha256:db3c4b0301100eb55543d46cf490233d4c1a031815b73633404df23d78252952" }
+
+[tools."github:yowainwright/fs-lint"]
+version = "0.4.0"
+
+[tools."github:yowainwright/fs-lint".platforms]
+macos-x64 = { checksum = "sha256:6c15e6783667252d7868717b3a25a09b641d7c51a88620b936ae85511b4689d2" }
+macos-arm64 = { checksum = "sha256:05cf50c036f73b766b1c6a83368ffeb05d2178c91e3ac5ca5d224aa06bc04ede" }
+linux-x64 = { checksum = "sha256:b521d1e595fde41aa11d06c0f306c12f9bec809e4365b7ca4f97e01b0e3e6095" }
+linux-arm64 = { checksum = "sha256:d8ca6d1f2a6874b587e6d683f8b5005604724b0393a873c68fd59b10fbb9f202" }

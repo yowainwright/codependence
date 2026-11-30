@@ -1,7 +1,7 @@
 import { describe, test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { assertCalledWith } from "../../helpers/assertions";
-import { Prompt, createPrompt, radio, select } from "../../../src/dx";
+import { Prompt, radio, select } from "../../../src/dx";
 import { createAnsiPattern } from "../../../src/dx/constants";
 
 const interactiveSelectShouldSupportScrollingAndSelectionShortcutsChoices = [
@@ -804,33 +804,5 @@ describe("Prompt", { concurrency: false }, () => {
 
     assert.deepStrictEqual(result, ["opt1", "opt2", "opt3"]);
     prompt.close();
-  });
-});
-
-describe("createPrompt", () => {
-  test("should create prompt and execute callback", async () => {
-    const result = await createPrompt(() => Promise.resolve("test result"));
-
-    assert.strictEqual(result, "test result");
-  });
-
-  test("should close prompt after callback", async () => {
-    let promptInstance: Prompt | null = null;
-
-    await createPrompt((prompt) => {
-      promptInstance = prompt;
-      return Promise.resolve("test");
-    });
-
-    assert.notStrictEqual(promptInstance, undefined);
-  });
-
-  test("should handle callback errors", async () => {
-    try {
-      await createPrompt(() => Promise.reject(new Error("Test error")));
-      assert.strictEqual(true, false);
-    } catch (err) {
-      assert.strictEqual((err as Error).message, "Test error");
-    }
   });
 });

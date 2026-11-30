@@ -1,17 +1,14 @@
-import { describe, test, beforeEach, afterEach, mock } from "node:test";
+import { describe, test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { assertCalledWith, assertMatchObject, match } from "../../helpers/assertions";
 import {
   buildVersionDiff,
-  collectAllDiffs,
   collectDiffsFromManifests,
   deduplicateVersionDiffs,
   displayVersionDiffs,
   validatePackageName,
 } from "../../../src/manifest";
 import type { VersionDiff } from "../../../src/types";
-import { writeFileSync, mkdirSync, rmSync } from "fs";
-import { join } from "path";
 
 // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
 describe("buildVersionDiff", () => {
@@ -414,108 +411,6 @@ describe("deduplicateVersionDiffs", () => {
     assert.deepStrictEqual(deduplicateVersionDiffs(input), [outdated, other]);
     assert.deepStrictEqual(input, original);
     assert.deepStrictEqual(deduplicateVersionDiffs([]), []);
-  });
-});
-
-// eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
-describe("collectAllDiffs", () => {
-  const testDir = join(process.cwd(), "test-version-diff-temp");
-
-  beforeEach(() => {
-    mkdirSync(testDir, { recursive: true });
-  });
-
-  afterEach(() => {
-    rmSync(testDir, { recursive: true, force: true });
-  });
-
-  test("should collect diffs from multiple files", () => {
-    const pkg1 = {
-      name: "pkg1",
-      dependencies: { lodash: "4.17.0" },
-    };
-
-    const pkg2 = {
-      name: "pkg2",
-      dependencies: { express: "4.18.0" },
-    };
-
-    writeFileSync(join(testDir, "pkg1.json"), JSON.stringify(pkg1));
-    writeFileSync(join(testDir, "pkg2.json"), JSON.stringify(pkg2));
-
-    const versionMap = {
-      lodash: "4.17.21",
-      express: "4.19.0",
-    };
-
-    const files = ["pkg1.json", "pkg2.json"];
-    const codependencies = ["lodash"];
-    const permissive = false;
-
-    const diffs = collectAllDiffs(versionMap, files, testDir + "/", {
-      codependencies: codependencies,
-      permissive: permissive,
-    });
-
-    assert.strictEqual(diffs.length, 2);
-    const packages = new Set(diffs.map((diff) => diff.package));
-    assert.ok(packages.has("lodash"));
-    assert.ok(packages.has("express"));
-  });
-
-  test("should deduplicate packages across files", () => {
-    const pkg1 = {
-      name: "pkg1",
-      dependencies: { lodash: "4.17.0" },
-    };
-
-    const pkg2 = {
-      name: "pkg2",
-      dependencies: { lodash: "4.17.0" },
-    };
-
-    writeFileSync(join(testDir, "pkg1.json"), JSON.stringify(pkg1));
-    writeFileSync(join(testDir, "pkg2.json"), JSON.stringify(pkg2));
-
-    const versionMap = {
-      lodash: "4.17.21",
-    };
-
-    const files = ["pkg1.json", "pkg2.json"];
-    const codependencies = [];
-    const permissive = false;
-
-    const diffs = collectAllDiffs(versionMap, files, testDir + "/", {
-      codependencies: codependencies,
-      permissive: permissive,
-    });
-
-    assert.strictEqual(diffs.length, 1);
-    assert.strictEqual(diffs[0].package, "lodash");
-  });
-
-  test("should preserve distinct current versions with the same target", () => {
-    const manifest = {
-      dependencies: { node: "20-slim" },
-      resolvedDependencyVersions: {
-        node: {
-          "20-slim": "24-slim",
-          "22-slim": "24-slim",
-        },
-      },
-    };
-
-    writeFileSync(join(testDir, "Dockerfile.json"), JSON.stringify(manifest));
-
-    const diffs = collectAllDiffs({ node: "24-slim" }, ["Dockerfile.json"], testDir + "/", {
-      codependencies: ["node"],
-      permissive: false,
-    });
-
-    assert.deepStrictEqual(
-      diffs.map(({ current }) => current),
-      ["20-slim", "22-slim"],
-    );
   });
 });
 

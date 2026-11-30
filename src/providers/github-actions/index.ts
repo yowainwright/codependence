@@ -78,11 +78,6 @@ export class GitHubActionsProvider implements DependencyProvider {
     throw new Error(`No stable GitHub Action tag found for ${repository}`);
   }
 
-  getAllVersions(packageName: string): Promise<string[]> {
-    const repository = actionRepository(packageName);
-    return this.getRepositoryTags(repository);
-  }
-
   private async getLatestReleaseTag(repository: string): Promise<string | null> {
     const url = `${this.apiUrl}/repos/${repository}/releases/latest`;
     const response = await this.fetch(url, { headers: this.headers });

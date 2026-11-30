@@ -18,10 +18,6 @@ export class KustomizeProvider implements DependencyProvider {
     return manifestOnlyResolution("Kustomize");
   }
 
-  getAllVersions(): Promise<string[]> {
-    return manifestOnlyResolution("Kustomize");
-  }
-
   readManifest(filePath: string): DependencyManifest {
     const content = readFileSync(filePath, "utf8");
     return parseManifest(filePath, content);

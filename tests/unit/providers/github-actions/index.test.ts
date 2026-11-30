@@ -136,17 +136,6 @@ describe("GitHubActionsProvider", () => {
     );
   });
 
-  test("should list repository tags", async () => {
-    const fetch = mock.fn(() =>
-      Promise.resolve(jsonResponse([{ name: "v5" }, { name: "v4" }, { invalid: true }])),
-    );
-    const provider = new GitHubActionsProvider({ fetch });
-
-    const versions = await provider.getAllVersions("actions/checkout");
-
-    assert.deepStrictEqual(versions, ["v5", "v4"]);
-  });
-
   test("should report GitHub API failures", async () => {
     const fetch = mock.fn(() =>
       Promise.resolve(new Response(null, { status: 403, statusText: "Forbidden" })),

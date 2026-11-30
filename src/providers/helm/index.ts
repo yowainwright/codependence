@@ -21,10 +21,6 @@ export class HelmProvider implements DependencyProvider {
     return manifestOnlyResolution("Helm");
   }
 
-  getAllVersions(): Promise<string[]> {
-    return manifestOnlyResolution("Helm");
-  }
-
   readManifest(filePath: string): DependencyManifest {
     const content = readFileSync(filePath, "utf8");
     return parseManifest(filePath, content);

@@ -3,16 +3,6 @@ const ESCAPE_CHARACTER = String.fromCharCode(27);
 export const createAnsiPattern = () => new RegExp(`${ESCAPE_CHARACTER}\\[[0-9;]*m`, "g");
 
 export const DEFAULT_WIDTH = 80;
-export const INDENT_SIZE = 2;
-
-export const BOX_CHARS = {
-  topLeft: "┌",
-  topRight: "┐",
-  bottomLeft: "└",
-  bottomRight: "┘",
-  horizontal: "─",
-  vertical: "│",
-} as const;
 
 export const ANSI = {
   CLEAR_LINE: "\r\x1B[K",

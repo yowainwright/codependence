@@ -13,10 +13,6 @@ export class KubernetesProvider implements DependencyProvider {
     return manifestOnlyResolution("Kubernetes");
   }
 
-  getAllVersions(): Promise<string[]> {
-    return manifestOnlyResolution("Kubernetes");
-  }
-
   readManifest(filePath: string): DependencyManifest {
     const content = readFileSync(filePath, "utf8");
     return parseManifest(filePath, content);

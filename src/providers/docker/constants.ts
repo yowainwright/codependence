@@ -1,4 +1,3 @@
-export const DOCKER_PACKAGE_MANAGER = "docker";
 export const DOCKER_HUB_HOST = "registry-1.docker.io";
 export const DOCKER_HUB_LIBRARY = "library";
 export const DOCKER_HUB_NAMES = new Set(["docker.io", "index.docker.io", DOCKER_HUB_HOST]);

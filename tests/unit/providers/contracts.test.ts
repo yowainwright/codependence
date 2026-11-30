@@ -58,7 +58,6 @@ describe("provider contracts", () => {
 
     for (const provider of unsupportedProviders) {
       await assertRejects(provider.getLatestVersion("example"), "requires explicit version pins");
-      await assertRejects(provider.getAllVersions("example"), "requires explicit version pins");
     }
   });
 

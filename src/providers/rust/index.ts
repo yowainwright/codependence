@@ -35,10 +35,6 @@ export class RustProvider implements DependencyProvider {
     return latestVersion;
   }
 
-  getAllVersions(_packageName: string): Promise<string[]> {
-    return Promise.resolve([]);
-  }
-
   readManifest(filePath: string): DependencyManifest {
     const content = readFileSync(filePath, "utf8");
     return parseManifest(filePath, content);
