@@ -38,68 +38,17 @@ export type {
   VersionTableMode,
 } from "./types";
 
-const singleLineText = (text: string): string => text.replace(LINE_BREAKS, " ").trimEnd();
+export const createSpinner = (text: string, options: SpinnerOptions = {}): Spinner => {
+  const interactive = options.interactive ?? Boolean(process.stdout.isTTY);
+  const state: SpinnerState = {
+    text: singleLineText(text),
+    interactive,
+    isSpinning: false,
+    frameIndex: 0,
+    interval: null,
+  };
 
-const outputText = (text: string, interactive: boolean): string => {
-  const normalized = singleLineText(text);
-  return interactive ? normalized : normalized.replace(createAnsiPattern(), "");
-};
-
-const hideCursor = (): void => {
-  process.stdout.write("\x1B[?25l");
-};
-
-const showCursor = (): void => {
-  process.stdout.write("\x1B[?25h");
-};
-
-const clearLine = (): void => {
-  process.stdout.write("\r\x1B[K");
-};
-
-const renderFrame = (frames: string[], index: number, text: string): void => {
-  const frame = frames[index];
-  clearLine();
-  process.stdout.write(`${frame} ${text}`);
-};
-
-const clearInteractiveLine = (interactive: boolean): void => {
-  if (interactive) clearLine();
-};
-
-const restoreInteractiveCursor = (interactive: boolean): void => {
-  if (interactive) showCursor();
-};
-
-const stopInterval = (state: SpinnerState): void => {
-  const interval = state.interval;
-  const hasInterval = interval !== null;
-  if (hasInterval) {
-    clearInterval(interval);
-  }
-  state.interval = null;
-  state.isSpinning = false;
-};
-
-const incrementFrame = (state: SpinnerState): SpinnerState => {
-  const nextIndex = (state.frameIndex + 1) % SPINNER_FRAMES.length;
-  return Object.assign({}, state, { frameIndex: nextIndex });
-};
-
-const startInterval = (state: SpinnerState): SpinnerState => {
-  const interval = setInterval(() => {
-    renderFrame(SPINNER_FRAMES, state.frameIndex, state.text);
-    Object.assign(state, incrementFrame(state));
-  }, SPINNER_INTERVAL_MS);
-  interval.unref();
-
-  return Object.assign({}, state, { interval, isSpinning: true });
-};
-
-const writeSymbol = (symbol: string, text: string, interactive: boolean): void => {
-  const displayText = outputText(text, interactive);
-  clearInteractiveLine(interactive);
-  process.stdout.write(`${symbol} ${displayText}\n`);
+  return createSpinnerMethods(state);
 };
 
 const start = (state: SpinnerState): Spinner => {
@@ -157,15 +106,66 @@ const createSpinnerMethods = (state: SpinnerState): Spinner => {
   };
 };
 
-export const createSpinner = (text: string, options: SpinnerOptions = {}): Spinner => {
-  const interactive = options.interactive ?? Boolean(process.stdout.isTTY);
-  const state: SpinnerState = {
-    text: singleLineText(text),
-    interactive,
-    isSpinning: false,
-    frameIndex: 0,
-    interval: null,
-  };
+const hideCursor = (): void => {
+  process.stdout.write("\x1B[?25l");
+};
 
-  return createSpinnerMethods(state);
+const restoreInteractiveCursor = (interactive: boolean): void => {
+  if (interactive) showCursor();
+};
+
+const showCursor = (): void => {
+  process.stdout.write("\x1B[?25h");
+};
+
+const stopInterval = (state: SpinnerState): void => {
+  const interval = state.interval;
+  const hasInterval = interval !== null;
+  if (hasInterval) {
+    clearInterval(interval);
+  }
+  state.interval = null;
+  state.isSpinning = false;
+};
+
+const startInterval = (state: SpinnerState): SpinnerState => {
+  const interval = setInterval(() => {
+    renderFrame(SPINNER_FRAMES, state.frameIndex, state.text);
+    Object.assign(state, incrementFrame(state));
+  }, SPINNER_INTERVAL_MS);
+  interval.unref();
+
+  return Object.assign({}, state, { interval, isSpinning: true });
+};
+
+const renderFrame = (frames: string[], index: number, text: string): void => {
+  const frame = frames[index];
+  clearLine();
+  process.stdout.write(`${frame} ${text}`);
+};
+
+const incrementFrame = (state: SpinnerState): SpinnerState => {
+  const nextIndex = (state.frameIndex + 1) % SPINNER_FRAMES.length;
+  return Object.assign({}, state, { frameIndex: nextIndex });
+};
+
+const writeSymbol = (symbol: string, text: string, interactive: boolean): void => {
+  const displayText = outputText(text, interactive);
+  clearInteractiveLine(interactive);
+  process.stdout.write(`${symbol} ${displayText}\n`);
+};
+
+const outputText = (text: string, interactive: boolean): string => {
+  const normalized = singleLineText(text);
+  return interactive ? normalized : normalized.replace(createAnsiPattern(), "");
+};
+
+const singleLineText = (text: string): string => text.replace(LINE_BREAKS, " ").trimEnd();
+
+const clearInteractiveLine = (interactive: boolean): void => {
+  if (interactive) clearLine();
+};
+
+const clearLine = (): void => {
+  process.stdout.write("\r\x1B[K");
 };

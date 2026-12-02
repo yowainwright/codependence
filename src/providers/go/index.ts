@@ -29,38 +29,6 @@ export {
   buildRequireBlock,
 } from "./utils";
 
-export const runGoModTidy = (
-  filePath: string,
-  options: ProviderOptions,
-  execute: typeof execFileSync = execFileSync,
-): void => {
-  const shouldRegenerateLockfile = options.regenerateLockfile ?? true;
-  const shouldSkip = options.isTesting || !shouldRegenerateLockfile;
-  if (shouldSkip) return;
-
-  try {
-    const ranWithBinaryHost = runBinaryExecFileSync(
-      LANGUAGES.GO,
-      ["mod", "tidy"],
-      dirname(filePath),
-    );
-    if (ranWithBinaryHost) return;
-
-    execute(LANGUAGES.GO, ["mod", "tidy"], {
-      cwd: dirname(filePath),
-      stdio: "ignore",
-    });
-  } catch (error) {
-    if (options.debug) logger.error("Failed to run go mod tidy", error as Error);
-    throw error;
-  }
-};
-
-const writeGoMod = (filePath: string, content: string, options: ProviderOptions): void => {
-  writeFileSync(filePath, content);
-  runGoModTidy(filePath, options);
-};
-
 export class GoProvider implements DependencyProvider {
   readonly language = LANGUAGES.GO;
   readonly capabilities = capabilities;
@@ -120,3 +88,35 @@ export class GoProvider implements DependencyProvider {
     return GO_PATTERNS.PACKAGE_NAME.exec(packageName) !== null;
   }
 }
+
+export const runGoModTidy = (
+  filePath: string,
+  options: ProviderOptions,
+  execute: typeof execFileSync = execFileSync,
+): void => {
+  const shouldRegenerateLockfile = options.regenerateLockfile ?? true;
+  const shouldSkip = options.isTesting || !shouldRegenerateLockfile;
+  if (shouldSkip) return;
+
+  try {
+    const ranWithBinaryHost = runBinaryExecFileSync(
+      LANGUAGES.GO,
+      ["mod", "tidy"],
+      dirname(filePath),
+    );
+    if (ranWithBinaryHost) return;
+
+    execute(LANGUAGES.GO, ["mod", "tidy"], {
+      cwd: dirname(filePath),
+      stdio: "ignore",
+    });
+  } catch (error) {
+    if (options.debug) logger.error("Failed to run go mod tidy", error as Error);
+    throw error;
+  }
+};
+
+const writeGoMod = (filePath: string, content: string, options: ProviderOptions): void => {
+  writeFileSync(filePath, content);
+  runGoModTidy(filePath, options);
+};

@@ -69,7 +69,7 @@ export class DockerProvider implements DependencyProvider {
     url: string,
     headers: Record<string, string>,
     attempt = 1,
-  ) {
+  ): Promise<Response> {
     try {
       const response = await this.fetch(url, { headers });
       const shouldRetry =

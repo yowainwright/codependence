@@ -20,17 +20,12 @@ export const VERSION_COMPARISON_PREFIXES = VERSION_PREFIXES.filter(
 );
 
 const REGEX_SPECIAL_CHARS = /[.*+?^${}()|[\]\\]/g;
-export const escapeRegex = (value: string): string => value.replace(REGEX_SPECIAL_CHARS, "\\$&");
-export const createRegexAlternation = (values: readonly string[]): string =>
-  values.map(escapeRegex).join("|");
-
 export const DEP_SECTIONS = [
   "dependencies",
   "devDependencies",
   "peerDependencies",
   "optionalDependencies",
 ] as const;
-
 export const DEFAULT_FILE_MATCHERS: Record<SupportedLanguage, string[]> = {
   [LANGUAGES.NODEJS]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.NODEJS].slice(),
   [LANGUAGES.GO]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.GO].slice(),
@@ -46,6 +41,7 @@ export const DEFAULT_FILE_MATCHERS: Record<SupportedLanguage, string[]> = {
 };
 
 export const PYTHON_MANIFEST_NAMES = new Set<string>(PYTHON_MANIFEST_FILES);
+
 export const DEFAULT_IGNORE_PATTERNS = [
   "**/.git/**",
   "**/.next/**",
@@ -53,10 +49,10 @@ export const DEFAULT_IGNORE_PATTERNS = [
   "**/node_modules/**",
   "**/*.dockerignore",
 ] as const;
+
 export const VERSION_RESOLUTION_CONCURRENCY = 8;
 export const SUPPORTED_LANGUAGE_NAMES = new Set<string>(Object.values(LANGUAGES));
 export const NODE_MANAGER_NAMES = new Set<string>(Object.values(NODE_PACKAGE_MANAGERS));
-
 export const STANDARD_LOCKFILES: Partial<Record<DependencyManager, readonly string[]>> = {
   [NODE_PACKAGE_MANAGERS.BUN]: [MANIFEST_FILES.BUN_LOCK, MANIFEST_FILES.BUN_LOCK_BINARY],
   [NODE_PACKAGE_MANAGERS.NPM]: [MANIFEST_FILES.NPM_LOCK, MANIFEST_FILES.NPM_SHRINKWRAP],
@@ -68,3 +64,7 @@ export const STANDARD_LOCKFILES: Partial<Record<DependencyManager, readonly stri
   [LANGUAGES.GO]: [MANIFEST_FILES.GO_SUM],
   [LANGUAGES.RUST]: [MANIFEST_FILES.CARGO_LOCK],
 };
+export const escapeRegex = (value: string): string => value.replace(REGEX_SPECIAL_CHARS, "\\$&");
+
+export const createRegexAlternation = (values: readonly string[]): string =>
+  values.map(escapeRegex).join("|");
