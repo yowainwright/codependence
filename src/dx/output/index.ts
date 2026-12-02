@@ -71,13 +71,14 @@ const restoreInteractiveCursor = (interactive: boolean): void => {
   if (interactive) showCursor();
 };
 
-const stopInterval = (state: SpinnerState): SpinnerState => {
+const stopInterval = (state: SpinnerState): void => {
   const interval = state.interval;
   const hasInterval = interval !== null;
   if (hasInterval) {
     clearInterval(interval);
   }
-  return Object.assign({}, state, { interval: null, isSpinning: false });
+  state.interval = null;
+  state.isSpinning = false;
 };
 
 const incrementFrame = (state: SpinnerState): SpinnerState => {
@@ -121,45 +122,16 @@ const stop = (state: SpinnerState): Spinner => {
     return createSpinnerMethods(state);
   }
 
-  const newState = stopInterval(state);
-  Object.assign(state, newState);
+  stopInterval(state);
   clearInteractiveLine(state.interactive);
   restoreInteractiveCursor(state.interactive);
   return createSpinnerMethods(state);
 };
 
-const succeed = (state: SpinnerState, text?: string): Spinner => {
-  const newState = stopInterval(state);
-  Object.assign(state, newState);
+const finish = (state: SpinnerState, symbol: string, text?: string): Spinner => {
+  stopInterval(state);
   const displayText = text || state.text;
-  writeSymbol("\u2714", displayText, state.interactive);
-  restoreInteractiveCursor(state.interactive);
-  return createSpinnerMethods(state);
-};
-
-const fail = (state: SpinnerState, text?: string): Spinner => {
-  const newState = stopInterval(state);
-  Object.assign(state, newState);
-  const displayText = text || state.text;
-  writeSymbol("\u2716", displayText, state.interactive);
-  restoreInteractiveCursor(state.interactive);
-  return createSpinnerMethods(state);
-};
-
-const info = (state: SpinnerState, text?: string): Spinner => {
-  const newState = stopInterval(state);
-  Object.assign(state, newState);
-  const displayText = text || state.text;
-  writeSymbol("\u2139", displayText, state.interactive);
-  restoreInteractiveCursor(state.interactive);
-  return createSpinnerMethods(state);
-};
-
-const warn = (state: SpinnerState, text?: string): Spinner => {
-  const newState = stopInterval(state);
-  Object.assign(state, newState);
-  const displayText = text || state.text;
-  writeSymbol("\u26A0", displayText, state.interactive);
+  writeSymbol(symbol, displayText, state.interactive);
   restoreInteractiveCursor(state.interactive);
   return createSpinnerMethods(state);
 };
@@ -178,10 +150,10 @@ const createSpinnerMethods = (state: SpinnerState): Spinner => {
     },
     start: () => start(state),
     stop: () => stop(state),
-    succeed: (text?: string) => succeed(state, text),
-    fail: (text?: string) => fail(state, text),
-    info: (text?: string) => info(state, text),
-    warn: (text?: string) => warn(state, text),
+    succeed: (text?: string) => finish(state, "\u2714", text),
+    fail: (text?: string) => finish(state, "\u2716", text),
+    info: (text?: string) => finish(state, "\u2139", text),
+    warn: (text?: string) => finish(state, "\u26A0", text),
   };
 };
 

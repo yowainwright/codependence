@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep, win32 } from "path";
 import {
   DockerProvider,
@@ -75,9 +74,7 @@ import type {
 import type {
   CheckFiles,
   ConstructVersionMapOptions,
-  CheckMatches,
   CheckDependenciesForVersionOptions,
-  PackageJSON,
   DepToUpdateItem,
   DepsToUpdate,
   VersionDiff,
@@ -708,14 +705,6 @@ export const validateStringDep = (
   }
 };
 
-export const resolveFromCache = (cacheKey: string, noCache: boolean): string | null => {
-  const shouldUseCache = !noCache;
-  if (!shouldUseCache) return null;
-
-  const cachedVersion = versionCache.get(cacheKey);
-  return cachedVersion || null;
-};
-
 export const resolveFromRegistry = async (
   dep: string,
   yarnConfig: boolean,
@@ -898,26 +887,9 @@ export const constructPermissiveDepsToUpdateList = (
   const { level = "major", versionStrategy = "semver" } = options;
   if (!Object.keys(dep).length) return [];
 
-  const unpinnedDependencies = Object.entries(dep).filter(
-    ([name]) => !codependencies.includes(name),
-  );
-  const normalizedDependencies = unpinnedDependencies.map(([name, version]) => {
-    const { exactVersion, bumpCharacter } = constructVersionTypes(version);
-    return { name, version, exactVersion, bumpCharacter };
-  });
-  const updatableDependencies = normalizedDependencies.filter(({ name, version, exactVersion }) =>
-    isUpdatableDep(name, { currentVersion: version, exactVersion }, versionMap, {
-      level,
-      versionStrategy,
-    }),
-  );
-
-  return updatableDependencies.map(({ name, version, bumpCharacter }) => ({
-    name,
-    actual: version,
-    exact: constructVersionTypes(versionMap[name]).exactVersion,
-    expected: constructExpectedVersion(bumpCharacter, versionMap[name]),
-  }));
+  const unpinnedEntries = Object.entries(dep).filter(([name]) => !codependencies.includes(name));
+  const unpinnedDependencies = Object.fromEntries(unpinnedEntries);
+  return constructDepsToUpdateList(unpinnedDependencies, versionMap, level, versionStrategy);
 };
 
 export const constructDepsToUpdateList = (
@@ -1175,21 +1147,6 @@ const logDependencyIssues = (depsToUpdate: DepsToUpdate): void => {
   dependencyUpdateLists(depsToUpdate).forEach(logDependencyIssueList);
 };
 
-const applyUpdates = <T extends PackageJSON>(
-  json: T,
-  depsToUpdate: DepsToUpdate,
-  isDebugging: boolean,
-  isTesting: boolean,
-): void => {
-  const updatedJson = constructJson(json, depsToUpdate, isDebugging);
-  const { path, ...newJson } = updatedJson;
-  if (!isTesting) {
-    fs.writeFileSync(path, JSON.stringify(newJson, null, 2).concat("\n"));
-  } else {
-    logger.info(`test-writeFileSync: ${path}`);
-  }
-};
-
 const applyManifestUpdates = async (
   loadedManifest: LoadedManifest,
   depsToUpdate: DepsToUpdate,
@@ -1213,36 +1170,6 @@ const applyManifestUpdates = async (
     };
   }
   await loadedManifest.provider.writeManifest(loadedManifest.path, updatedManifest);
-};
-
-export const checkDependenciesForVersion = <T extends PackageJSON>(
-  versionMap: Record<string, string>,
-  json: T,
-  options: CheckDependenciesForVersionOptions,
-  codependencies?: Array<string>,
-): boolean => {
-  const { isUpdating, isDebugging, isSilent, isTesting } = options;
-
-  if (!hasDependencySections(json)) return false;
-
-  const depsToUpdate = buildUpdateLists(versionMap, json, options, codependencies);
-
-  if (isDebugging) {
-    logger.debug("checkDependenciesForVersion debug info", depsToUpdate);
-  }
-
-  if (!hasDependencyIssues(depsToUpdate)) return false;
-
-  if (!isSilent) {
-    options.onBeforeOutput?.();
-    logDependencyIssues(depsToUpdate);
-  }
-
-  if (isUpdating) {
-    applyUpdates(json, depsToUpdate, isDebugging || false, isTesting || false);
-  }
-
-  return true;
 };
 
 const checkManifestDependenciesForVersion = async (
@@ -1285,20 +1212,6 @@ const checkManifestDependenciesForVersion = async (
   return true;
 };
 
-const processMatchedFile = (
-  file: string,
-  rootDir: string,
-  versionMap: Record<string, string>,
-  options: MatchedFileOptions & { codependencies?: string[] },
-): boolean => {
-  const path = resolve(rootDir, file);
-  const packageJson = fs.readFileSync(path, "utf8");
-  const json = JSON.parse(packageJson);
-  const jsonWithPath = Object.assign({}, json, { path });
-
-  return checkDependenciesForVersion(versionMap, jsonWithPath, options, options.codependencies);
-};
-
 const matchedFileOptions = (config: CheckDependenciesForVersionOptions): MatchedFileOptions => {
   const {
     isUpdating = false,
@@ -1311,35 +1224,6 @@ const matchedFileOptions = (config: CheckDependenciesForVersionOptions): Matched
     level = "major",
   } = config;
   return { isUpdating, isDebugging, isSilent, isVerbose, isQuiet, isTesting, permissive, level };
-};
-
-export const checkMatches = (
-  config: CheckMatches & {
-    permissive?: boolean;
-    codependencies?: string[];
-  },
-): void => {
-  const options = { ...matchedFileOptions(config), codependencies: config.codependencies };
-  const packagesNeedingUpdate = config.files.filter((file) =>
-    processMatchedFile(file, config.rootDir, config.versionMap, options),
-  );
-
-  if (options.isDebugging) {
-    logger.debug("see updates", { packagesNeedingUpdate });
-  }
-
-  const isOutOfDate = packagesNeedingUpdate.length > 0;
-  if (!isOutOfDate) {
-    logger.info("No dependency issues found!");
-    return;
-  }
-  if (options.isUpdating) {
-    logger.info("Dependencies were not correct but should be updated! Check your git status.");
-    return;
-  }
-
-  logger.error("Dependencies are not correct.");
-  throw new Error("Dependencies are not correct.");
 };
 
 const reportManifestCheck = (
@@ -1395,39 +1279,6 @@ const checkLoadedManifests = async (config: CheckLoadedManifestsOptions): Promis
     if (needsUpdate) packagesNeedingUpdate[packagesNeedingUpdate.length] = manifest.file;
   }
   return reportManifestCheck(packagesNeedingUpdate, config);
-};
-
-const extractDepNamesFromFile = (rootDir: string, file: string): string[] => {
-  const path = resolve(rootDir, file);
-  try {
-    const json = JSON.parse(fs.readFileSync(path, "utf8"));
-    return DEP_SECTIONS.flatMap((section) => {
-      const dependencies = json[section] as Record<string, string> | undefined;
-      return dependencies ? Object.keys(dependencies) : [];
-    });
-  } catch {
-    return [];
-  }
-};
-
-const collectAllDepNames = (files: string[], rootDir: string): string[] => {
-  const allNames = files.flatMap((file) => extractDepNamesFromFile(rootDir, file));
-  return Array.from(new Set(allNames));
-};
-
-export const detectStaleCodependencies = (
-  codependencies: import("../types").CodeDependencies,
-  files: string[],
-  rootDir: string,
-): string[] => {
-  const pinnedNames = codependencies
-    .map((dep) => (typeof dep === "string" ? dep : Object.keys(dep)[0]))
-    .filter(Boolean);
-
-  if (pinnedNames.length === 0) return [];
-
-  const allDepNames = new Set(collectAllDepNames(files, rootDir));
-  return pinnedNames.filter((name) => !allDepNames.has(name));
 };
 
 const promptForSelection = async (allDiffs: VersionDiff[]): Promise<string[]> => {
@@ -1581,17 +1432,8 @@ const resolvePreciseModeDeps = async (
   if (unresolvedDeps.length === 0) return aliasedVersionMap;
 
   const additionalMap = await constructVersionMap({
+    ...options,
     codependencies: unresolvedDeps,
-    language: options.language,
-    debug: options.debug,
-    yarnConfig: options.yarnConfig,
-    isTesting: options.isTesting,
-    noCache: options.noCache,
-    onProgress: options.onProgress,
-    resolveVersion: options.resolveVersion,
-    cachePrefix: options.cachePrefix,
-    resolvedDependencyVersions: options.resolvedDependencyVersions,
-    validate: options.validate,
   });
 
   return Object.assign({}, aliasedVersionMap, additionalMap);
@@ -1875,7 +1717,6 @@ export const script = async (options: CheckFiles = {}): Promise<void> => {
 
 export {
   buildVersionDiff,
-  collectAllDiffs,
   collectDiffsFromManifests,
   deduplicateVersionDiffs,
   displayVersionDiffs,

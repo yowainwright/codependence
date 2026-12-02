@@ -53,16 +53,6 @@ export class NodeJSProvider implements DependencyProvider {
     return parsed?.version || "";
   }
 
-  async getAllVersions(packageName: string): Promise<string[]> {
-    const { stdout } = await exec(NODE_PACKAGE_MANAGERS.NPM, [
-      "view",
-      packageName,
-      "versions",
-      "--json",
-    ]);
-    return JSON.parse(stdout);
-  }
-
   readManifest(filePath: string): DependencyManifest {
     const content = readFileSync(filePath, "utf8");
     const json = JSON.parse(content);

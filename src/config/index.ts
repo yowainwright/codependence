@@ -151,11 +151,11 @@ const preferredPackageConfig = (
 const loadConfigFromDirectory = (directory: string): ConfigResult | null => {
   const preferred = preferredPackageConfig(directory);
   if (preferred.config) return preferred.config;
-  const config = CONFIG_FILES.slice(1).reduce<ConfigResult | null>(
-    (result, filename) => result || loadCandidate(directory, filename),
-    null,
-  );
-  if (config) return config;
+  const filenames = CONFIG_FILES.slice(1);
+  for (const filename of filenames) {
+    const config = loadCandidate(directory, filename);
+    if (config) return config;
+  }
   if (preferred.cause) throw preferred.cause;
   return null;
 };

@@ -82,12 +82,12 @@
     "format-app": "oxfmt --write page/app",
     "format": "oxfmt --write src && oxfmt --write tests && oxfmt --write page/app",
     "lint": "nub run lint:strict",
-    "lint:agent": "NODE_OPTIONS= node --preserve-symlinks-main node_modules/eslint-plugin-legibility/bin/lint-changed.js --comments=forbid && nub run lint:shell",
+    "lint:agent": "NODE_OPTIONS= node --preserve-symlinks-main node_modules/eslint-plugin-legibility/bin/lint-changed.js --comments=forbid && nub run lint:shell && nub run lint:imports && nub run lint:paths",
     "lint:all": "nub run lint:strict",
-    "lint:agent:all": "NODE_OPTIONS= oxlint . --deny-warnings --deny legibility/no-unmatched-comments && nub run lint:shell",
+    "lint:agent:all": "NODE_OPTIONS= oxlint . --deny-warnings --deny legibility/no-unmatched-comments && nub run lint:shell && nub run lint:imports && nub run lint:paths",
     "lint-fix": "NODE_OPTIONS= oxlint . --fix",
     "lint-src": "nub run lint:changed",
-    "lint:strict": "nub exec --node turbo run lint:js lint:shell",
+    "lint:strict": "nub exec --node turbo run lint:js lint:shell lint:imports lint:paths",
     "lint:fix": "NODE_OPTIONS= oxlint src --fix",
     "hooks:setup": "sh scripts/setup.sh",
     "prepublishOnly": "rm -rf dist && nub exec --node turbo run build-dist --force",
@@ -114,7 +114,7 @@
     "test-src": "nub scripts/run/index.ts",
     "test:e2e:binary": "./tests/e2e/test-binary.sh",
     "update": "nub update",
-    "validate": "nub exec --node turbo run lint:js lint:shell test-src",
+    "validate": "nub exec --node turbo run lint:js lint:shell lint:imports lint:paths test-src",
     "validate:full": "nub run validate && ./tests/e2e/test-multilang.sh all",
     "skills:install": "node scripts/install/index.js agents",
     "skills:install:claude": "node scripts/install/index.js claude",
@@ -125,6 +125,8 @@
     "precoverage": "mkdir -p coverage",
     "lint:changed": "NODE_OPTIONS= node --preserve-symlinks-main node_modules/eslint-plugin-legibility/bin/lint-changed.js",
     "lint:js": "NODE_OPTIONS= oxlint . --deny-warnings",
+    "lint:imports": "mise exec -- src-lint check src --strict && mise exec -- src-lint check page/app --strict",
+    "lint:paths": "bash -o pipefail -c 'git ls-files --cached --others --exclude-standard -z | mise exec -- fs-lint check --stdin0'",
     "lint:shell": "find scripts tests -type f -name '*.sh' -exec mise exec -- shellcheck -x -P tests/e2e {} + && find scripts tests -type f -name '*.sh' -exec mise exec -- shfmt -d -i 2 {} + && mise exec -- shellcheck-legibility check scripts tests --config scripts/.shellcheck-legibility.toml"
   },
   "devDependencies": {
@@ -445,6 +447,26 @@
     },
     "npm": {
       "publish": false
+    }
+  },
+  "src-lint": {
+    "version": 1,
+    "strict": true,
+    "boundaries": {
+      "core": {
+        "root": "src",
+        "public": [
+          "index.ts",
+          "types.ts",
+          "constants.ts",
+          "providers/constants.ts",
+          "config/schema.json"
+        ]
+      },
+      "docs": {
+        "root": "page/app",
+        "public": []
+      }
     }
   }
 }

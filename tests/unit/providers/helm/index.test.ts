@@ -92,7 +92,6 @@ describe("HelmProvider", () => {
     const provider = new HelmProvider();
 
     await assert.rejects(() => provider.getLatestVersion("redis"), /Helm provider requires/);
-    await assert.rejects(() => provider.getAllVersions("redis"), /Helm provider requires/);
   });
 
   test("should read Chart.yaml dependency versions", () => {

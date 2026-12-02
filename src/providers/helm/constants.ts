@@ -1,4 +1,3 @@
-export const HELM_PACKAGE_MANAGER = "helm";
 export const HELM_TEMPLATE_PATTERN = /{{|}}/;
 
 export const HELM_PATTERNS = {

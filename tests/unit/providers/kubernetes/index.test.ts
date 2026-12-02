@@ -28,7 +28,6 @@ describe("KubernetesProvider", () => {
     assert.strictEqual(provider.validatePackageName("ghcr.io/acme/web"), true);
     assert.strictEqual(provider.validatePackageName("bad image"), false);
     await assert.rejects(() => provider.getLatestVersion("nginx"), /Kubernetes provider/);
-    await assert.rejects(() => provider.getAllVersions("nginx"), /Kubernetes provider/);
   });
 
   test("should read container and init-container image tags", () => {

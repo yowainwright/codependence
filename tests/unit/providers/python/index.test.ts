@@ -174,68 +174,6 @@ describe("PythonProvider", () => {
   });
 
   // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
-  describe("getAllVersions", () => {
-    test("should get all versions as array", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: "Available versions: 2.31.0, 2.30.0, 2.29.0\n",
-        stderr: "",
-      }));
-
-      const provider = new PythonProvider("requirements.txt", "pip");
-
-      const versions = await provider.getAllVersions("requests");
-
-      assert.deepStrictEqual(versions, ["2.31.0", "2.30.0", "2.29.0"]);
-    });
-
-    test("should return empty array if no versions", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: "No versions\n",
-        stderr: "",
-      }));
-
-      const provider = new PythonProvider("requirements.txt", "pip");
-
-      const versions = await provider.getAllVersions("nonexistent");
-
-      assert.deepStrictEqual(versions, []);
-    });
-
-    test("should get all versions using uv", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: "Available versions: 3.0.0, 2.9.0\n",
-        stderr: "",
-      }));
-
-      const provider = new PythonProvider("requirements.txt", "uv");
-
-      const versions = await provider.getAllVersions("django");
-
-      assert.deepStrictEqual(versions, ["3.0.0", "2.9.0"]);
-      assertCalledWith(execMock, "uv", ["pip", "index", "versions", "django"]);
-    });
-
-    test("should return no conda versions when the package is missing", async () => {
-      execMock.mock.mockImplementation(() => ({ stdout: "{}", stderr: "" }));
-
-      const provider = new PythonProvider("environment.yml", "conda");
-
-      assert.deepStrictEqual(await provider.getAllVersions("missing"), []);
-    });
-
-    test("should deduplicate conda versions", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: JSON.stringify({ package: [{ version: "1.0.0" }, { version: "1.0.0" }] }),
-        stderr: "",
-      }));
-
-      const provider = new PythonProvider("environment.yml", "conda");
-
-      assert.deepStrictEqual(await provider.getAllVersions("package"), ["1.0.0"]);
-    });
-  });
-
-  // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
   describe("readManifest - requirements.txt", () => {
     const tmpDir = join(import.meta.dirname, ".tmp-python-test");
 

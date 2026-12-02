@@ -20,10 +20,6 @@ export class TerraformProvider implements DependencyProvider {
     return manifestOnlyResolution("Terraform");
   }
 
-  getAllVersions(): Promise<string[]> {
-    return manifestOnlyResolution("Terraform");
-  }
-
   readManifest(filePath: string): DependencyManifest {
     const content = readFileSync(filePath, "utf8");
     return parseManifest(filePath, content);

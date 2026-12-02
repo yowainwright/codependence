@@ -1,15 +1,13 @@
-import { describe, test, beforeEach, mock } from "node:test";
+import { describe, test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { assertCalledWith, assertRejects, assertThrows } from "../../helpers/assertions";
 import {
   resolveObjectDep,
   validateStringDep,
-  resolveFromCache,
   resolveFromRegistry,
   buildUpdateLists,
   filterSelectedDeps,
 } from "../../../src/manifest";
-import { versionCache } from "../../../src/manifest";
 
 describe("resolveObjectDep", () => {
   test("returns object with exactly one key", () => {
@@ -64,26 +62,6 @@ describe("validateStringDep", () => {
     validValidator.mock.resetCalls();
     validateStringDep("react", validValidator);
     assertCalledWith(validValidator, "react");
-  });
-});
-
-describe("resolveFromCache", () => {
-  beforeEach(() => {
-    versionCache.clear();
-  });
-
-  test("returns null when noCache is true", () => {
-    versionCache.set("npm:lodash", "4.17.21");
-    assert.strictEqual(resolveFromCache("npm:lodash", true), null);
-  });
-
-  test("returns null when key is not cached", () => {
-    assert.strictEqual(resolveFromCache("npm:missing", false), null);
-  });
-
-  test("returns cached version when available", () => {
-    versionCache.set("npm:lodash", "4.17.21");
-    assert.strictEqual(resolveFromCache("npm:lodash", false), "4.17.21");
   });
 });
 

@@ -30,7 +30,6 @@ describe("KustomizeProvider", () => {
     assert.strictEqual(provider.validatePackageName("ghcr.io/acme/web"), true);
     assert.strictEqual(provider.validatePackageName("{{ image }}"), false);
     await assert.rejects(() => provider.getLatestVersion("alpine"), /Kustomize provider requires/);
-    await assert.rejects(() => provider.getAllVersions("alpine"), /Kustomize provider requires/);
   });
 
   test("should read image newName, newTag, and digest entries", () => {

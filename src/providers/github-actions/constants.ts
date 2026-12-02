@@ -1,4 +1,3 @@
-export const GITHUB_ACTIONS_PACKAGE_MANAGER = "github-actions";
 export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
 export const STABLE_VERSION_TAG = /^v?(\d+)(\.\d+)?(\.\d+)?$/;
 export const VERSION_COMMENT = /^\s+#\s+v?\d+(?:\.\d+){0,2}\s*$/;

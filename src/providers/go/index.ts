@@ -77,11 +77,6 @@ export class GoProvider implements DependencyProvider {
     return versions.at(-1) ?? "";
   }
 
-  async getAllVersions(packageName: string): Promise<string[]> {
-    const { stdout } = await exec(LANGUAGES.GO, ["list", "-m", "-versions", packageName]);
-    return stdout.split(" ").filter((v) => GO_PATTERNS.VERSION_PREFIX.test(v));
-  }
-
   readManifest(filePath: string): DependencyManifest {
     const content = readFileSync(filePath, "utf8");
     return parseManifest(filePath, content);

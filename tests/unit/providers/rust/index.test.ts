@@ -33,7 +33,7 @@ describe("RustProvider", () => {
     mkdirSync(tmpDir, { recursive: true });
   });
 
-  test("should expose provider metadata", async () => {
+  test("should expose provider metadata", () => {
     const provider = new RustProvider({ isTesting: true });
 
     assert.strictEqual(provider.language, "rust");
@@ -42,7 +42,6 @@ describe("RustProvider", () => {
       supportsPreciseMode: true,
       versionStrategy: "semver",
     });
-    assert.deepStrictEqual(await provider.getAllVersions("serde"), []);
     assert.strictEqual(provider.validatePackageName("serde_json"), true);
     assert.strictEqual(provider.validatePackageName("serde json"), false);
   });

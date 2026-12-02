@@ -89,34 +89,6 @@ describe("NodeJSProvider", () => {
     });
   });
 
-  describe("getAllVersions", () => {
-    test("should get all versions as array", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: '["4.0.0","4.17.0","4.17.21"]',
-        stderr: "",
-      }));
-
-      const provider = new NodeJSProvider();
-
-      const versions = await provider.getAllVersions("lodash");
-
-      assert.deepStrictEqual(versions, ["4.0.0", "4.17.0", "4.17.21"]);
-    });
-
-    test("should handle empty versions array", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: "[]",
-        stderr: "",
-      }));
-
-      const provider = new NodeJSProvider();
-
-      const versions = await provider.getAllVersions("nonexistent");
-
-      assert.deepStrictEqual(versions, []);
-    });
-  });
-
   // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
   describe("readManifest", () => {
     const tmpDir = join(import.meta.dirname, ".tmp-nodejs-test");

@@ -1,22 +1,6 @@
 import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { assertThrows } from "../../helpers/assertions";
-import {
-  detectLanguage,
-  detectPrimaryLanguage,
-  getLanguageProvider,
-} from "../../../src/providers/utils";
-import { NodeJSProvider } from "../../../src/providers/nodejs";
-import { GoProvider } from "../../../src/providers/go";
-import { PythonProvider } from "../../../src/providers/python";
-import { RustProvider } from "../../../src/providers/rust";
-import { CircleCIProvider } from "../../../src/providers/circleci";
-import { DockerProvider } from "../../../src/providers/docker";
-import { GitHubActionsProvider } from "../../../src/providers/github-actions";
-import { HelmProvider } from "../../../src/providers/helm";
-import { KubernetesProvider } from "../../../src/providers/kubernetes";
-import { KustomizeProvider } from "../../../src/providers/kustomize";
-import { TerraformProvider } from "../../../src/providers/terraform";
+import { detectLanguage, detectPrimaryLanguage } from "../../../src/providers/utils";
 import { writeFileSync, mkdirSync, rmSync } from "fs";
 import { join } from "path";
 
@@ -418,79 +402,6 @@ describe("Language Detection", () => {
       const result = detectPrimaryLanguage(tmpDir);
 
       assert.strictEqual(result?.language, "nodejs");
-    });
-  });
-
-  // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
-  describe("getLanguageProvider", () => {
-    test("should get NodeJSProvider for nodejs", () => {
-      const Provider = getLanguageProvider("nodejs");
-
-      assert.strictEqual(Provider, NodeJSProvider);
-    });
-
-    test("should get GoProvider for go", () => {
-      const Provider = getLanguageProvider("go");
-
-      assert.strictEqual(Provider, GoProvider);
-    });
-
-    test("should get PythonProvider for python", () => {
-      const Provider = getLanguageProvider("python");
-
-      assert.strictEqual(Provider, PythonProvider);
-    });
-
-    test("should get RustProvider for rust", () => {
-      const Provider = getLanguageProvider("rust");
-
-      assert.strictEqual(Provider, RustProvider);
-    });
-
-    test("should get DockerProvider for docker", () => {
-      const Provider = getLanguageProvider("docker");
-
-      assert.strictEqual(Provider, DockerProvider);
-    });
-
-    test("should get CircleCIProvider for circleci", () => {
-      const Provider = getLanguageProvider("circleci");
-
-      assert.strictEqual(Provider, CircleCIProvider);
-    });
-
-    test("should get GitHubActionsProvider for github-actions", () => {
-      const Provider = getLanguageProvider("github-actions");
-
-      assert.strictEqual(Provider, GitHubActionsProvider);
-    });
-
-    test("should get HelmProvider for helm", () => {
-      const Provider = getLanguageProvider("helm");
-
-      assert.strictEqual(Provider, HelmProvider);
-    });
-
-    test("should get KubernetesProvider for kubernetes", () => {
-      const Provider = getLanguageProvider("kubernetes");
-
-      assert.strictEqual(Provider, KubernetesProvider);
-    });
-
-    test("should get KustomizeProvider for kustomize", () => {
-      const Provider = getLanguageProvider("kustomize");
-
-      assert.strictEqual(Provider, KustomizeProvider);
-    });
-
-    test("should get TerraformProvider for terraform", () => {
-      const Provider = getLanguageProvider("terraform");
-
-      assert.strictEqual(Provider, TerraformProvider);
-    });
-
-    test("should throw error for unsupported language", () => {
-      assertThrows(() => getLanguageProvider("ruby" as any), "Unsupported language: ruby");
     });
   });
 

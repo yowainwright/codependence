@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import type { DependencyManifest, VersionStrategy } from "../providers/types";
 import type { Level, VersionDiff, VersionDiffContext, VersionResolution } from "../types";
 import { logger } from "../observability";
@@ -233,15 +231,6 @@ export const displayVersionDiffs = (diffs: VersionDiff[]): void => {
   logger.print("");
 };
 
-const readDependencyManifest = (file: string, rootDir: string): DependencyManifest | null => {
-  const path = resolve(rootDir, file);
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return null;
-  }
-};
-
 const resolvedPackageNames = (
   manifests: ReadonlyArray<DependencyManifest>,
 ): ReadonlySet<string> => {
@@ -281,18 +270,6 @@ export const collectDiffsFromManifests = (
     buildVersionDiff(versionMap, manifest, codependencies, options),
   );
   return deduplicateVersionDiffs(allDiffs, resolvedPackageNames(manifests));
-};
-
-export const collectAllDiffs = (
-  versionMap: Record<string, string>,
-  files: string[],
-  rootDir: string,
-  options: VersionDiffOptions & { codependencies: string[] },
-): VersionDiff[] => {
-  const manifests = files
-    .map((file) => readDependencyManifest(file, rootDir))
-    .filter((manifest): manifest is DependencyManifest => manifest !== null);
-  return collectDiffsFromManifests(versionMap, manifests, options.codependencies, options);
 };
 
 const buildValidationResult = (warnings: string[], errors: string[]): ValidationResult => {

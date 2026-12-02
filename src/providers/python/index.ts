@@ -69,20 +69,16 @@ export class PythonProvider implements DependencyProvider {
       return this.getCondaVersion(packageName);
     }
 
-    if (this.packageManager === PYTHON_PACKAGE_MANAGERS.UV) {
-      return this.getUvVersion(packageName);
-    }
-
-    return this.getPipVersion(packageName);
+    return this.getPipIndexVersion(packageName);
   }
 
-  private async getPipVersion(packageName: string): Promise<string> {
+  private async getPipIndexVersion(packageName: string): Promise<string> {
+    const isUv = this.packageManager === PYTHON_PACKAGE_MANAGERS.UV;
+    const command = isUv ? PYTHON_PACKAGE_MANAGERS.UV : PYTHON_PACKAGE_MANAGERS.PIP;
     try {
-      const { stdout } = await exec(PYTHON_PACKAGE_MANAGERS.PIP, [
-        "index",
-        "versions",
-        packageName,
-      ]);
+      const indexArgs = ["index", "versions", packageName];
+      const args = isUv ? [PYTHON_PACKAGE_MANAGERS.PIP].concat(indexArgs) : indexArgs;
+      const { stdout } = await exec(command, args);
       const match = stdout.match(PYTHON_PATTERNS.PIP_VERSIONS);
       if (!match) return "";
 
@@ -90,7 +86,7 @@ export class PythonProvider implements DependencyProvider {
       return firstVersion ? firstVersion.trim() : "";
     } catch (error) {
       if (this.options.debug) {
-        logger.error(`Failed to get pip version for ${packageName}`, error as Error);
+        logger.error(`Failed to get ${command} version for ${packageName}`, error as Error);
       }
       return "";
     }
@@ -115,62 +111,6 @@ export class PythonProvider implements DependencyProvider {
         logger.error(`Failed to get conda version for ${packageName}`, error as Error);
       }
       return "";
-    }
-  }
-
-  private async getUvVersion(packageName: string): Promise<string> {
-    try {
-      const { stdout } = await exec(PYTHON_PACKAGE_MANAGERS.UV, [
-        PYTHON_PACKAGE_MANAGERS.PIP,
-        "index",
-        "versions",
-        packageName,
-      ]);
-      const match = stdout.match(PYTHON_PATTERNS.PIP_VERSIONS);
-      if (!match) return "";
-
-      const firstVersion = match[1].split(",")[0];
-      return firstVersion ? firstVersion.trim() : "";
-    } catch (error) {
-      if (this.options.debug) {
-        logger.error(`Failed to get uv version for ${packageName}`, error as Error);
-      }
-      return "";
-    }
-  }
-
-  async getAllVersions(packageName: string): Promise<string[]> {
-    try {
-      if (this.packageManager === PYTHON_PACKAGE_MANAGERS.CONDA) {
-        const { stdout } = await exec(PYTHON_PACKAGE_MANAGERS.CONDA, [
-          "search",
-          packageName,
-          "--json",
-        ]);
-        const results = JSON.parse(stdout);
-        const packages = results[packageName];
-        const hasPackages = Boolean(packages?.length);
-        if (!hasPackages) return [];
-        return Array.from(new Set<string>(packages.map((p: { version: string }) => p.version)));
-      }
-      const command =
-        this.packageManager === PYTHON_PACKAGE_MANAGERS.UV
-          ? PYTHON_PACKAGE_MANAGERS.UV
-          : PYTHON_PACKAGE_MANAGERS.PIP;
-      const args =
-        this.packageManager === PYTHON_PACKAGE_MANAGERS.UV
-          ? [PYTHON_PACKAGE_MANAGERS.PIP, "index", "versions", packageName]
-          : ["index", "versions", packageName];
-      const { stdout } = await exec(command, args);
-      const match = stdout.match(PYTHON_PATTERNS.PIP_VERSIONS);
-      if (!match) return [];
-
-      return match[1].split(",").map((v) => v.trim());
-    } catch (error) {
-      if (this.options.debug) {
-        logger.error(`Failed to get all versions for ${packageName}`, error as Error);
-      }
-      return [];
     }
   }
 

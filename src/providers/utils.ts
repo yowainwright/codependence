@@ -1,16 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "fs";
 import { basename, dirname, join } from "path";
-import { CircleCIProvider } from "./circleci";
-import { DockerProvider } from "./docker";
-import { GoProvider } from "./go";
-import { GitHubActionsProvider } from "./github-actions";
-import { HelmProvider } from "./helm";
-import { KubernetesProvider } from "./kubernetes";
-import { KustomizeProvider } from "./kustomize";
-import { NodeJSProvider } from "./nodejs";
-import { PythonProvider } from "./python";
-import { RustProvider } from "./rust";
-import { TerraformProvider } from "./terraform";
 import {
   CONDA_MANIFEST_FILES,
   DEFAULT_LANGUAGE_MANIFESTS,
@@ -22,20 +11,7 @@ import {
   PYTHON_MANIFEST_FILES,
   PYTHON_PACKAGE_MANAGERS,
 } from "./constants";
-import type { Language, LanguageDetectionResult, PackageManagerManifest } from "./types";
-
-export type LanguageProvider =
-  | typeof NodeJSProvider
-  | typeof GoProvider
-  | typeof PythonProvider
-  | typeof RustProvider
-  | typeof CircleCIProvider
-  | typeof DockerProvider
-  | typeof GitHubActionsProvider
-  | typeof HelmProvider
-  | typeof KubernetesProvider
-  | typeof KustomizeProvider
-  | typeof TerraformProvider;
+import type { LanguageDetectionResult, PackageManagerManifest } from "./types";
 
 const hasAnyFile = (rootDir: string, files: readonly string[]): boolean =>
   files.some((file) => existsSync(join(rootDir, file)));
@@ -362,33 +338,4 @@ export const detectLanguage = (rootDir: string): LanguageDetectionResult[] =>
 export const detectPrimaryLanguage = (rootDir: string): LanguageDetectionResult | null => {
   const detections = detectLanguage(rootDir);
   return detections[0] ?? null;
-};
-
-export const getLanguageProvider = (language: Language): LanguageProvider => {
-  switch (language) {
-    case LANGUAGES.NODEJS:
-      return NodeJSProvider;
-    case LANGUAGES.GO:
-      return GoProvider;
-    case LANGUAGES.PYTHON:
-      return PythonProvider;
-    case LANGUAGES.RUST:
-      return RustProvider;
-    case LANGUAGES.DOCKER:
-      return DockerProvider;
-    case LANGUAGES.CIRCLECI:
-      return CircleCIProvider;
-    case LANGUAGES.GITHUB_ACTIONS:
-      return GitHubActionsProvider;
-    case LANGUAGES.HELM:
-      return HelmProvider;
-    case LANGUAGES.KUBERNETES:
-      return KubernetesProvider;
-    case LANGUAGES.KUSTOMIZE:
-      return KustomizeProvider;
-    case LANGUAGES.TERRAFORM:
-      return TerraformProvider;
-    default:
-      throw new Error(`Unsupported language: ${language}`);
-  }
 };

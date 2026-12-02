@@ -92,49 +92,6 @@ describe("GoProvider", () => {
     });
   });
 
-  describe("getAllVersions", () => {
-    beforeEach(configureExecMock);
-
-    test("should get all versions as array", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: "github.com/example/pkg v1.0.0 v1.1.0 v2.0.0",
-        stderr: "",
-      }));
-
-      const provider = new GoProvider({ isTesting: true });
-
-      const versions = await provider.getAllVersions("github.com/example/pkg");
-
-      assert.deepStrictEqual(versions, ["v1.0.0", "v1.1.0", "v2.0.0"]);
-    });
-
-    test("should filter non-version strings", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: "pkg latest v1.0.0 main v2.0.0",
-        stderr: "",
-      }));
-
-      const provider = new GoProvider({ isTesting: true });
-
-      const versions = await provider.getAllVersions("github.com/example/pkg");
-
-      assert.deepStrictEqual(versions, ["v1.0.0", "v2.0.0"]);
-    });
-
-    test("should return empty array if no versions", async () => {
-      execMock.mock.mockImplementation(() => ({
-        stdout: "github.com/example/pkg",
-        stderr: "",
-      }));
-
-      const provider = new GoProvider({ isTesting: true });
-
-      const versions = await provider.getAllVersions("github.com/example/pkg");
-
-      assert.deepStrictEqual(versions, []);
-    });
-  });
-
   // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
   describe("readManifest", () => {
     const tmpDir = join(import.meta.dirname, ".tmp-go-test");

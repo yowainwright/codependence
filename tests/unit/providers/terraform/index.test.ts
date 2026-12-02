@@ -66,7 +66,6 @@ describe("TerraformProvider", () => {
     assert.strictEqual(provider.validatePackageName(" hashicorp/aws"), false);
     assert.strictEqual(provider.validatePackageName("{{ provider }}"), false);
     await assert.rejects(() => provider.getLatestVersion("hashicorp/aws"), /Terraform provider/);
-    await assert.rejects(() => provider.getAllVersions("hashicorp/aws"), /Terraform provider/);
   });
 
   test("should read required providers and versioned module sources", () => {

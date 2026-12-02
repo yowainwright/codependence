@@ -28,7 +28,6 @@ describe("CircleCIProvider", () => {
     assert.strictEqual(provider.validatePackageName("circleci/node"), true);
     assert.strictEqual(provider.validatePackageName("bad orb"), false);
     await assert.rejects(() => provider.getLatestVersion("circleci/node"), /CircleCI provider/);
-    await assert.rejects(() => provider.getAllVersions("circleci/node"), /CircleCI provider/);
   });
 
   test("should read orb versions and executor image tags", () => {

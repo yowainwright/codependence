@@ -573,12 +573,3 @@ export class Prompt {
     return this.numberedSelect(message, choices);
   }
 }
-
-export const createPrompt = async <T>(callback: (prompt: Prompt) => Promise<T>): Promise<T> => {
-  const prompt = new Prompt();
-  try {
-    return await callback(prompt);
-  } finally {
-    prompt.close();
-  }
-};

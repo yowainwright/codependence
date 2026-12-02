@@ -43,8 +43,6 @@ import type { OnboardingProvider } from "./types";
 import { DEFAULT_LANGUAGE_MANIFESTS, LANGUAGES } from "../../providers/constants";
 import type { OnboardingDependencySection, OnboardingManager } from "./types";
 import {
-  ACTION_REF,
-  CHECKOUT_REF,
   DEFAULT_ACTION_SCHEDULE,
   DEFAULT_TOKEN_SECRET,
   EXACT_TOOL_VERSION_PATTERN,
@@ -111,13 +109,10 @@ export const ONBOARDING_MANAGER_FILES: Record<OnboardingManager, string[]> = {
   yarn: ["yarn.lock", ".yarnrc", ".yarnrc.yml"],
 };
 
-export const ONBOARDING_ACTION_REF = ACTION_REF;
-export const ONBOARDING_CHECKOUT_REF = CHECKOUT_REF;
 export const ONBOARDING_SCHEDULE = DEFAULT_ACTION_SCHEDULE;
 export const ONBOARDING_SECRET_NAME = DEFAULT_TOKEN_SECRET;
 export const ONBOARDING_VERSION_PATTERN = EXACT_TOOL_VERSION_PATTERN;
 export const ONBOARDING_CONFIG_PATH = ".codependencerc";
-export const ONBOARDING_WORKFLOW_PATH = ".github/workflows/codependence-node.yml";
 export const ONBOARDING_PAT_URL = "https://github.com/settings/personal-access-tokens/new";
 export const ONBOARDING_GITHUB_API_URL = "https://api.github.com";
 export const ONBOARDING_GITHUB_RAW_URL = "https://raw.githubusercontent.com";
