@@ -115,7 +115,7 @@ export const readYamlScalar = (raw: string): string | null => {
 };
 
 export const readYamlFieldLine = (line: string): YamlFieldLine | null => {
-  const match = line.match(/^(\s*)(-\s+)?([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+  const match = line.match(/^(\s*)(-\s+)?([A-Za-z0-9_.-]+)\s*:\s*(.*\r?)$/);
   if (!match) return null;
 
   return {
@@ -173,7 +173,7 @@ export const updateScalarRange = (raw: string, range: ScalarRange, value: string
 };
 
 export const updateScalarLine = (line: string, value: string): string => {
-  const match = line.match(/^(\s*(?:-\s+)?[A-Za-z0-9_.-]+\s*:\s*)(.*)$/);
+  const match = line.match(/^(\s*(?:-\s+)?[A-Za-z0-9_.-]+\s*:\s*)(.*\r?)$/);
   if (!match) return line;
 
   const range = readScalarRange(match[2]);
@@ -209,7 +209,7 @@ export const updateYamlImageLine = (
   dependencies: Record<string, string>,
   resolvedDependencyVersions?: ResolvedDependencyVersions,
 ): string => {
-  const match = line.match(/^(\s*(?:-\s+)?image\s*:\s*)(.*)$/);
+  const match = line.match(/^(\s*(?:-\s+)?image\s*:\s*)(.*\r?)$/);
   if (!match) return line;
 
   const updatedImage = updateTaggedImageRaw(match[2], dependencies, resolvedDependencyVersions);
@@ -217,7 +217,7 @@ export const updateYamlImageLine = (
 };
 
 export const readYamlImageLine = (line: string): ImageReference | null => {
-  const match = line.match(/^\s*(?:-\s+)?image\s*:\s*(.*)$/);
+  const match = line.match(/^\s*(?:-\s+)?image\s*:\s*(.*\r?)$/);
   if (!match) return null;
   return parseTaggedImage(readYamlScalar(match[1]));
 };

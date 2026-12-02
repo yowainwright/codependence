@@ -101,7 +101,7 @@ export const updateCircleCILine = (
     return { line, state: Object.assign({}, base, { inOrbs: true, orbsIndent: field.indent }) };
   }
 
-  const imageLine = line.match(/^(\s*-\s+image\s*:\s*)(.*)$/);
+  const imageLine = line.match(/^(\s*-\s+image\s*:\s*)(.*\r?)$/);
   if (imageLine) {
     return {
       line: `${imageLine[1]}${updateTaggedImageRaw(imageLine[2], dependencies)}`,
