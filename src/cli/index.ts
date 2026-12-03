@@ -117,58 +117,226 @@ import type { BinaryArgv } from "./types";
 
 export { configureBinaryHost } from "./utils";
 
+interface ConfiguredOnboarding {
+  answers: OnboardingAnswers;
+  project: OnboardingProject;
+  setup: OnboardingSetup;
+}
+
 export const programDependencies = { checkFiles, exec, loadConfig };
 
-const isInitType = (value: string | undefined): value is InitType =>
-  INIT_TYPES.includes(value as InitType);
-
-const collectInitDeps = (args: string[]): string[] => {
-  const flagIndex = args.findIndex((arg) => arg.startsWith("-"));
-  const positionalArgs = flagIndex === -1 ? args : args.slice(0, flagIndex);
-
-  return positionalArgs.filter((arg) => !isInitType(arg));
+export const onboardAction = async (options: Record<string, unknown>): Promise<void> => {
+  try {
+    await onboardingWorkflow(options);
+  } catch (cause) {
+    throw onboardingError(cause);
+  }
 };
 
-const resolveInitDeps = (optionDeps: unknown, positionalDeps: string[]): string[] => {
-  if (Array.isArray(optionDeps)) return optionDeps as string[];
+export const initGitHubActions = (options: InitGitHubActionsOptions = {}): string[] => {
+  const rootDir = resolve(options.rootDir || process.cwd());
+  const targets = configuredTargets(rootDir);
+  const managers = selectManagers(targets, options.targets);
+  const versionsInput = parseAssignments(options.versions, "Versions");
+  const commands = parseAssignments(options.postUpdateCommands, "Post-update commands");
+  const schedules = parseAssignments(options.schedules, "Schedules");
+  const areas = new Set(managers.map(areaForManager));
+  const managerNames = new Set<string>(managers);
+  const commandKeys = new Set<string>(Array.from(managerNames).concat(Array.from(areas)));
 
-  return positionalDeps;
+  assertAssignmentKeys(versionsInput, managerNames, "version manager(s)");
+  assertAssignmentKeys(commands, commandKeys, "post-update command target(s)");
+  assertAssignmentKeys(schedules, areas, "schedule area(s)");
+  assertSchedules(schedules);
+
+  const versions = resolveVersions(rootDir, targets, managers, versionsInput);
+  const definitions = workflowDefinitions(managers, schedules);
+  const paths = definitions.map(({ area }) => workflowPath(rootDir, area));
+  const force = Boolean(options.force);
+  const writesInfrastructure = areas.has("infrastructure");
+  const legacyPath = writesInfrastructure
+    ? undefined
+    : legacyInfrastructureWorkflowPath(rootDir, managers);
+  const protectedPaths = legacyPath ? paths.concat(legacyPath) : paths;
+  assertSafeWrites(rootDir, protectedPaths, force);
+  writeWorkflows(rootDir, targets, definitions, {
+    versions,
+    commands,
+    secretName: tokenSecret(options.tokenSecret),
+  });
+  const migrationPath = force ? legacyPath : undefined;
+  if (!migrationPath) return paths;
+  migrateLegacyInfrastructureWorkflow(migrationPath);
+  return paths;
 };
 
-const stringListOption = (value: unknown): string[] => {
-  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
-  if (typeof value === "string") return [value];
-  return [];
+export const formatPerformanceMetrics = (
+  duration: number,
+  stats: { hits: number; misses: number; size: number },
+  hitRate: number,
+): string[] => {
+  const hasCache = stats.size > 0;
+  const cacheLines = hasCache
+    ? [
+        `  ${SYMBOLS.info} Cache: ${stats.hits} hits, ${stats.misses} misses (${hitRate.toFixed(1)}% hit rate)`,
+        `  ${SYMBOLS.info} ${stats.size} packages cached\n`,
+      ]
+    : [`  ${SYMBOLS.info} No cache hits (first run)\n`];
+  return [`\n${SYMBOLS.arrow} Performance:`, `  ${SYMBOLS.dot} Completed in ${duration}ms`].concat(
+    cacheLines,
+  );
 };
 
-const stringOption = (value: unknown): string | undefined =>
-  typeof value === "string" ? value : undefined;
+export async function initAction(input?: InitInput, codependencies: string[] = []): Promise<void> {
+  try {
+    const hasArrayInput = Array.isArray(input);
+    const type = hasArrayInput ? undefined : input;
+    const requestedDeps = hasArrayInput ? input : codependencies;
+    const hasConfig = fs.existsSync(".codependencerc");
+    const hasPackageJsonConfig = hasPackageConfig(MANIFEST_FILES.PACKAGE_JSON);
+    const hasExistingConfig = hasConfig || hasPackageJsonConfig;
+    if (hasExistingConfig) {
+      logger.warn("Codependence configuration already exists. Skipping initialization.");
+      return;
+    }
+    const packageJson = readInitPackage(MANIFEST_FILES.PACKAGE_JSON);
+    const allDeps = initPackageDependencies(packageJson, requestedDeps);
+    logger.print(`\n🤼‍♀️ Welcome to ${gradient("Codependence")} setup!\n`);
+    logger.print("Codependence helps you manage dependency versions in your project.\n");
+    const selection = await resolveInitSelection(type, requestedDeps, allDeps);
+    writeInitConfig(selection, packageJson);
+    printInitCompletion(selection);
+  } catch (err) {
+    logger.error((err as Error).message || (err as string).toString());
+  }
+}
 
-const suppressOutput = (options: { quiet?: unknown; silent?: unknown }): boolean =>
-  Boolean(options.quiet) || Boolean(options.silent);
+export async function run(args: string[] = process.argv): Promise<void> {
+  const isVersionRequested = args.length === 3 && args[2] === "--version";
+  if (isVersionRequested) {
+    logger.print(CLI_VERSION);
+    return;
+  }
 
-const isCiOutput = (): boolean => Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
+  const parsed = parseArgs(args);
+  const isHelpRequested = Boolean(parsed.options.help);
+  if (isHelpRequested) {
+    showHelp();
+    return;
+  }
 
-const shouldUseStatusSpinner = (shouldShowStatus: boolean): boolean => {
-  if (!shouldShowStatus) return false;
-  if (isCiOutput()) return false;
+  const isStyleguideRequested = Boolean(parsed.options.styleguide);
+  if (isStyleguideRequested) {
+    if (suppressOutput(parsed.options)) return;
+    await runCliStyleguide((message) => logger.print(message));
+    return;
+  }
 
-  return Boolean(process.stdout.isTTY);
+  const isLegendRequested = Boolean(parsed.options.legend);
+  if (isLegendRequested) {
+    logger.print(formatCliLegend());
+    return;
+  }
+
+  if (parsed.command === "onboard") throw new Error("Unknown command: onboard");
+
+  const isInitCommand = args.includes("init");
+  if (isInitCommand) return runInitCommand(args, parsed.options);
+
+  await action(parsed.options as Options);
+}
+
+export async function action(options: Options = {}): Promise<void | Options> {
+  const { baseConfig, pathConfig } = loadActionConfigs(options);
+  const mergedOptions = mergeConfigs(options, baseConfig, pathConfig);
+  const loggerConfig = {
+    level: actionLogLevel(mergedOptions),
+    silent: suppressOutput(mergedOptions),
+  };
+  const actionLogger = createLogger(loggerConfig);
+  const isTestingCLI = Boolean((options as Record<string, unknown>).isTestingCLI);
+  const isTestingAction = Boolean((options as Record<string, unknown>).isTestingAction);
+  if (isTestingCLI) {
+    logger.print({ updatedOptions: mergedOptions });
+    return;
+  }
+  if (isTestingAction) return mergedOptions;
+  try {
+    await executeAction(mergedOptions, actionLogger);
+  } catch (err) {
+    actionLogger.error(errorMessage(err));
+    process.exit(CLI_ERROR_EXIT_CODE);
+  }
+}
+
+export const mergeConfigs = (
+  options: Options,
+  baseConfig: Record<string, unknown>,
+  pathConfig: Record<string, unknown>,
+): Options => {
+  const hasPathConfig = Object.keys(pathConfig).length > 0;
+  const selectedBaseConfig = hasPathConfig ? {} : baseConfig;
+  const codependenceConfig = pathConfig.codependence;
+  const hasCodependenceKey = typeof codependenceConfig === "object" && codependenceConfig !== null;
+  const normalizedPathConfig = hasCodependenceKey
+    ? (codependenceConfig as Record<string, unknown>)
+    : pathConfig;
+  const effectiveBaseConfig = omitOverriddenTargets(selectedBaseConfig, options);
+  const effectivePathConfig = omitOverriddenTargets(normalizedPathConfig, options);
+
+  const mergedConfig = Object.assign({}, effectiveBaseConfig, effectivePathConfig, options, {
+    isCLI: true,
+  });
+  const hasExplicitUpdate = Boolean(options.update);
+  const hasExplicitDryRun = options.dryRun !== undefined;
+  const hasInheritedDryRun = Boolean(mergedConfig.dryRun);
+  const shouldDisableInheritedDryRun =
+    hasExplicitUpdate && hasInheritedDryRun && !hasExplicitDryRun;
+  let updatedConfig = mergedConfig;
+  if (shouldDisableInheritedDryRun) {
+    updatedConfig = Object.assign({}, mergedConfig, { dryRun: false });
+  }
+
+  const {
+    config: _usedConfig,
+    searchPath: _usedSearchPath,
+    isTestingCLI: _isTestingCLI,
+    isTestingAction: _isTestingAction,
+    ...updatedOptions
+  } = updatedConfig;
+
+  return updatedOptions as Options;
 };
 
-const isOnboardingMode = (value: string | undefined): value is OnboardingMode =>
-  value === "verbose" || value === "precise";
-
-const isOnboardingEnforcement = (value: string | undefined): value is OnboardingEnforcement => {
-  if (value === "local") return true;
-  if (value === "github") return true;
-  return value === "both";
+export const runBinary = async (argv: BinaryArgv, runProgram: typeof run = run): Promise<void> => {
+  try {
+    await runProgram(normalizeBinaryArgv(argv));
+  } catch (error) {
+    const err = error as Error;
+    logger.error(err.message || err.toString());
+    process.exit(2);
+  }
 };
 
-const readOnboardingFile = (rootDir: string, path: string): OnboardingSourceFile => ({
-  path,
-  content: fs.readFileSync(join(rootDir, path), "utf8"),
-});
+const dependencyChoice = ({ name, usages }: OnboardingProject["dependencies"][number]) => {
+  const locations = usages.map(({ path, range }) => `${path}: ${range}`).join(", ");
+  return { name: `${name} (${locations})`, value: name };
+};
+
+const onboardingWorkflow = async (options: Record<string, unknown>): Promise<void> => {
+  const rootDir = resolve(stringOption(options.rootDir) || process.cwd());
+  const files = collectOnboardingFiles(rootDir);
+  const project = analyzeOnboardingProject(files);
+  await runOnboardingPrompt(rootDir, project, options);
+};
+
+const collectOnboardingFiles = (rootDir: string): OnboardingSourceFile[] => {
+  const rootEntries = onboardingRootFiles(rootDir).map((file) => [file.path, file] as const);
+  const manifestEntries = onboardingManifestFiles(rootDir).map(
+    (file) => [file.path, file] as const,
+  );
+  return Array.from(new Map(rootEntries.concat(manifestEntries)).values());
+};
 
 const onboardingRootFiles = (rootDir: string): OnboardingSourceFile[] =>
   fs
@@ -180,19 +348,102 @@ const onboardingRootFiles = (rootDir: string): OnboardingSourceFile[] =>
     });
 
 const onboardingManifestFiles = (rootDir: string): OnboardingSourceFile[] => {
+  const ignore = [...DEFAULT_IGNORE_PATTERNS, ...ONBOARDING_SCAN_IGNORE_PATTERNS];
   const paths = glob(ONBOARDING_SOURCE_PATTERNS, {
     cwd: rootDir,
-    ignore: DEFAULT_IGNORE_PATTERNS.concat(ONBOARDING_SCAN_IGNORE_PATTERNS),
+    ignore,
   });
   return paths.map((path) => readOnboardingFile(rootDir, path));
 };
 
-const collectOnboardingFiles = (rootDir: string): OnboardingSourceFile[] => {
-  const rootEntries = onboardingRootFiles(rootDir).map((file) => [file.path, file] as const);
-  const manifestEntries = onboardingManifestFiles(rootDir).map(
-    (file) => [file.path, file] as const,
+const readOnboardingFile = (rootDir: string, path: string): OnboardingSourceFile => ({
+  path,
+  content: fs.readFileSync(join(rootDir, path), "utf8"),
+});
+
+const runOnboardingPrompt = async (
+  rootDir: string,
+  project: OnboardingProject,
+  options: Record<string, unknown>,
+): Promise<void> => {
+  const prompt = new Prompt();
+  try {
+    const configured = await configureOnboarding(prompt, project, options);
+    await applyOnboarding(rootDir, configured, options);
+  } finally {
+    prompt.close();
+  }
+};
+
+const configureOnboarding = async (
+  prompt: Prompt,
+  project: OnboardingProject,
+  options: Record<string, unknown>,
+): Promise<ConfiguredOnboarding> => {
+  const answers = await collectOnboardingAnswers(prompt, project, options);
+  const versionedProject = await ensureOnboardingVersion(
+    prompt,
+    project,
+    answers.enforcement,
+    options,
   );
-  return Array.from(new Map(rootEntries.concat(manifestEntries)).values());
+  const workflow = project.manifests.every(({ manager }) => NODE_MANAGERS.has(manager));
+  const tokenSecret = workflow ? undefined : stringOption(options.tokenSecret);
+  const setup = createOnboardingSetup(versionedProject, answers, { workflow, tokenSecret });
+  return { answers, project: versionedProject, setup };
+};
+
+const ensureOnboardingVersion = async (
+  prompt: Prompt,
+  project: OnboardingProject,
+  enforcement: OnboardingEnforcement,
+  options: Record<string, unknown>,
+): Promise<OnboardingProject> => {
+  if (enforcement === "local") return project;
+  const toolVersions = { ...project.toolVersions };
+  const rootDir = resolve(stringOption(options.rootDir) || process.cwd());
+  const roots = new Map(project.manifests.map(({ manager, path }) => [manager, dirname(path)]));
+  for (const manager of onboardingVersionManagers(project)) {
+    const nodeVersion = manager === project.manager ? project.managerVersion : undefined;
+    const configured = onboardingVersionOption(manager, options.version);
+    const targetDir = resolve(rootDir, roots.get(manager) || ".");
+    const detected = detectedVersion(rootDir, targetDir, manager);
+    const version = configured || toolVersions[manager] || nodeVersion || detected;
+    if (version) {
+      toolVersions[manager] = version;
+      continue;
+    }
+    if (options.nonInteractive)
+      throw new Error(
+        `GitHub onboarding requires --version. Missing exact tool version for: ${manager}. Pass --version ${manager}=<version>.`,
+      );
+    toolVersions[manager] = await prompt.input(`Exact ${manager} version`);
+  }
+  return Object.assign({}, project, { toolVersions });
+};
+
+const onboardingVersionOption = (
+  manager: DependencyManager,
+  value: unknown,
+): string | undefined => {
+  const values = stringListOption(value);
+  const assignment = values.find((item) => item.startsWith(`${manager}=`));
+  if (assignment) return assignment.slice(manager.length + 1);
+  const hasSingleUnassignedValue = values.length === 1 && !values[0].includes("=");
+  if (hasSingleUnassignedValue) return values[0];
+  return undefined;
+};
+
+const collectOnboardingAnswers = async (
+  prompt: Prompt,
+  project: OnboardingProject,
+  options: Record<string, unknown>,
+): Promise<OnboardingAnswers> => {
+  const mode = await selectOnboardingMode(prompt, options);
+  const selectedDependencies = await selectOnboardingDependencies(prompt, project, options);
+  const enforcement = await selectOnboardingEnforcement(prompt, options);
+  const repository = await selectOnboardingRepository(prompt, enforcement, options);
+  return { mode, selectedDependencies, enforcement, repository };
 };
 
 const selectOnboardingMode = async (
@@ -210,10 +461,8 @@ const selectOnboardingMode = async (
   return selected as OnboardingMode;
 };
 
-const dependencyChoice = ({ name, usages }: OnboardingProject["dependencies"][number]) => {
-  const locations = usages.map(({ path, range }) => `${path}: ${range}`).join(", ");
-  return { name: `${name} (${locations})`, value: name };
-};
+const isOnboardingMode = (value: string | undefined): value is OnboardingMode =>
+  value === "verbose" || value === "precise";
 
 const selectOnboardingDependencies = (
   prompt: Prompt,
@@ -246,6 +495,12 @@ const selectOnboardingEnforcement = async (
   return selected as OnboardingEnforcement;
 };
 
+const isOnboardingEnforcement = (value: string | undefined): value is OnboardingEnforcement => {
+  if (value === "local") return true;
+  if (value === "github") return true;
+  return value === "both";
+};
+
 const selectOnboardingRepository = async (
   prompt: Prompt,
   enforcement: OnboardingEnforcement,
@@ -260,143 +515,46 @@ const selectOnboardingRepository = async (
   return parseOnboardingRepository(answer);
 };
 
-const onboardingVersionOption = (
-  manager: DependencyManager,
-  value: unknown,
-): string | undefined => {
-  const values = stringListOption(value);
-  const assignment = values.find((item) => item.startsWith(`${manager}=`));
-  if (assignment) return assignment.slice(manager.length + 1);
-  const hasSingleUnassignedValue = values.length === 1 && !values[0].includes("=");
-  if (hasSingleUnassignedValue) return values[0];
-  return undefined;
-};
-
-const ensureOnboardingVersion = async (
-  prompt: Prompt,
-  project: OnboardingProject,
-  enforcement: OnboardingEnforcement,
-  options: Record<string, unknown>,
-): Promise<OnboardingProject> => {
-  if (enforcement === "local") return project;
-  const toolVersions = { ...project.toolVersions };
-  const rootDir = resolve(stringOption(options.rootDir) || process.cwd());
-  const roots = new Map(project.manifests.map(({ manager, path }) => [manager, dirname(path)]));
-  for (const manager of onboardingVersionManagers(project)) {
-    const nodeVersion = manager === project.manager ? project.managerVersion : undefined;
-    const configured = onboardingVersionOption(manager, options.version);
-    const targetDir = resolve(rootDir, roots.get(manager) || ".");
-    const detected = detectedVersion(rootDir, targetDir, manager);
-    const version = configured || toolVersions[manager] || nodeVersion || detected;
-    if (version) {
-      toolVersions[manager] = version;
-      continue;
-    }
-    if (options.nonInteractive)
-      throw new Error(
-        `GitHub onboarding requires --version. Missing exact tool version for: ${manager}. Pass --version ${manager}=<version>.`,
-      );
-    toolVersions[manager] = await prompt.input(`Exact ${manager} version`);
-  }
-  return Object.assign({}, project, { toolVersions });
-};
-
-const collectOnboardingAnswers = async (
-  prompt: Prompt,
-  project: OnboardingProject,
-  options: Record<string, unknown>,
-): Promise<OnboardingAnswers> => {
-  const mode = await selectOnboardingMode(prompt, options);
-  const selectedDependencies = await selectOnboardingDependencies(prompt, project, options);
-  const enforcement = await selectOnboardingEnforcement(prompt, options);
-  const repository = await selectOnboardingRepository(prompt, enforcement, options);
-  return { mode, selectedDependencies, enforcement, repository };
-};
-
-const packageConfigArtifact = (
+const applyOnboarding = async (
   rootDir: string,
-  codependence: Record<string, unknown> | string,
-): OnboardingSetup["artifacts"][number] => {
-  const path = MANIFEST_FILES.PACKAGE_JSON;
-  const packageJson = JSON.parse(fs.readFileSync(join(rootDir, path), "utf8"));
-  const updatedPackage = Object.assign({}, packageJson, { codependence });
-  const content = `${JSON.stringify(updatedPackage, null, 2)}\n`;
-  return { path, content };
-};
-
-const isRecord = (value: unknown): value is Record<string, unknown> => {
-  const isObject = typeof value === "object" && value !== null;
-  if (!isObject) return false;
-  return !Array.isArray(value);
-};
-
-const manifestPath = (value: unknown): string | undefined => {
-  if (!isRecord(value)) return undefined;
-  const path = value.path;
-  const hasPath = typeof path === "string";
-  if (hasPath) return path;
-  return undefined;
-};
-
-const mergeManifest = (existing: unknown, generated: unknown): Record<string, unknown> => {
-  if (!isRecord(generated)) return {};
-  if (!isRecord(existing)) return generated;
-  const { codependencies: _codependencies, permissive: _permissive, ...preserved } = existing;
-  return Object.assign({}, preserved, generated);
-};
-
-const mergeManifestConfigs = (
-  existing: Record<string, unknown>,
-  generated: Record<string, unknown>,
-): Record<string, unknown> => {
-  const idsByPath = new Map(
-    Object.entries(existing)
-      .map(([id, value]) => [manifestPath(value), id] as const)
-      .filter(([path]) => path !== undefined),
+  configured: ConfiguredOnboarding,
+  options: Record<string, unknown>,
+): Promise<void> => {
+  const { answers, project } = configured;
+  const setup = prepareOnboardingSetup(rootDir, project, configured.setup);
+  const existingPaths = new Set(
+    setup.artifacts
+      .filter(({ path }) => fs.existsSync(join(rootDir, path)))
+      .map(({ path }) => path),
   );
-  return Object.entries(generated).reduce((entries, [generatedId, value]) => {
-    const path = manifestPath(value);
-    const id = (path && idsByPath.get(path)) || generatedId;
-    const entry = mergeManifest(entries[id], value);
-    return Object.assign({}, entries, { [id]: entry });
-  }, existing);
+  assertOnboardingWrites(rootDir, setup, Boolean(options.force));
+  const showProgress = !suppressOutput(options);
+  await installOnboardingCli(rootDir, answers, setup, {
+    skipInstall: Boolean(options.skipInstall),
+    showProgress,
+  });
+  const resolvedVersions = Object.entries(project.toolVersions || {}).map(
+    ([manager, version]) => `${manager}=${version}`,
+  );
+  const assignments = stringListOption(options.version).filter((value) => value.includes("="));
+  const version = assignments.concat(resolvedVersions);
+  const workflowOptions = Object.assign({}, options, { version });
+  const writtenSetup = writeConfiguredOnboarding(rootDir, answers, setup, workflowOptions);
+  printOnboardingResult(project, writtenSetup, existingPaths);
 };
 
-const hasFlatPolicy = (config: Record<string, unknown>): boolean => {
-  if ("targets" in config) return true;
-  return TARGET_OVERRIDE_FIELDS.some((field) => field in config);
-};
+const prepareOnboardingSetup = (
+  rootDir: string,
+  project: OnboardingProject,
+  setup: OnboardingSetup,
+): OnboardingSetup => {
+  const config = setup.artifacts.find(({ path }) => path === ONBOARDING_CONFIG_PATH);
+  if (!config) return setup;
 
-const mergeOnboardingConfig = (
-  existing: Record<string, unknown>,
-  generated: Record<string, unknown>,
-): Record<string, unknown> => {
-  const existingEntries = existing.config;
-  const generatedEntries = generated.config;
-  if (!isRecord(generatedEntries)) throw new Error("Generated configuration is invalid");
-  const canMergeFlatConfig = existingEntries === undefined && !hasFlatPolicy(existing);
-  if (canMergeFlatConfig) {
-    return Object.assign({}, existing, generated);
-  }
-  if (!isRecord(existingEntries)) {
-    throw new Error("Init cannot safely replace a flat or targets configuration");
-  }
-  const config = mergeManifestConfigs(existingEntries, generatedEntries);
-  return Object.assign({}, existing, { config });
-};
-
-const configContent = (config: Record<string, unknown>): string =>
-  `${JSON.stringify(config, null, 2)}\n`;
-
-const assertLoadedConfig = (config: Record<string, unknown>): void => {
-  if (!("config" in config)) return;
-  assertValidConfig(config);
-};
-
-const assertValidConfig = (config: Record<string, unknown>): void => {
-  const result = validateConfig(config, { requirePolicy: false });
-  if (result.valid) return;
-  throw new Error(`Invalid config\n${formatValidationErrors(result.errors)}`);
+  const workflows = setup.artifacts.filter(({ path }) => path !== ONBOARDING_CONFIG_PATH);
+  const existing = existingConfigArtifacts(rootDir, config.content);
+  const configArtifacts = existing || newConfigArtifacts(rootDir, project, config.content);
+  return Object.assign({}, setup, { artifacts: configArtifacts.concat(workflows) });
 };
 
 const existingConfigArtifacts = (
@@ -418,6 +576,70 @@ const existingConfigArtifacts = (
   return undefined;
 };
 
+const mergeOnboardingConfig = (
+  existing: Record<string, unknown>,
+  generated: Record<string, unknown>,
+): Record<string, unknown> => {
+  const existingEntries = existing.config;
+  const generatedEntries = generated.config;
+  if (!isRecord(generatedEntries)) throw new Error("Generated configuration is invalid");
+  const canMergeFlatConfig = existingEntries === undefined && !hasFlatPolicy(existing);
+  if (canMergeFlatConfig) {
+    return Object.assign({}, existing, generated);
+  }
+  if (!isRecord(existingEntries)) {
+    throw new Error("Init cannot safely replace a flat or targets configuration");
+  }
+  const config = mergeManifestConfigs(existingEntries, generatedEntries);
+  return Object.assign({}, existing, { config });
+};
+
+const mergeManifestConfigs = (
+  existing: Record<string, unknown>,
+  generated: Record<string, unknown>,
+): Record<string, unknown> => {
+  const idsByPath = new Map(
+    Object.entries(existing)
+      .map(([id, value]) => [manifestPath(value), id] as const)
+      .filter(([path]) => path !== undefined),
+  );
+  return Object.entries(generated).reduce((entries, [generatedId, value]) => {
+    const path = manifestPath(value);
+    const id = (path && idsByPath.get(path)) || generatedId;
+    const entry = mergeManifest(entries[id], value);
+    return Object.assign({}, entries, { [id]: entry });
+  }, existing);
+};
+
+const manifestPath = (value: unknown): string | undefined => {
+  if (!isRecord(value)) return undefined;
+  const path = value.path;
+  const hasPath = typeof path === "string";
+  if (hasPath) return path;
+  return undefined;
+};
+
+const mergeManifest = (existing: unknown, generated: unknown): Record<string, unknown> => {
+  if (!isRecord(generated)) return {};
+  if (!isRecord(existing)) return generated;
+  const { codependencies: _codependencies, permissive: _permissive, ...preserved } = existing;
+  return Object.assign({}, preserved, generated);
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> => {
+  const isObject = typeof value === "object" && value !== null;
+  if (!isObject) return false;
+  return !Array.isArray(value);
+};
+
+const hasFlatPolicy = (config: Record<string, unknown>): boolean => {
+  if ("targets" in config) return true;
+  return TARGET_OVERRIDE_FIELDS.some((field) => field in config);
+};
+
+const configContent = (config: Record<string, unknown>): string =>
+  `${JSON.stringify(config, null, 2)}\n`;
+
 const newConfigArtifacts = (
   rootDir: string,
   project: OnboardingProject,
@@ -437,18 +659,15 @@ const newConfigArtifacts = (
   return [packageJson, config];
 };
 
-const prepareOnboardingSetup = (
+const packageConfigArtifact = (
   rootDir: string,
-  project: OnboardingProject,
-  setup: OnboardingSetup,
-): OnboardingSetup => {
-  const config = setup.artifacts.find(({ path }) => path === ONBOARDING_CONFIG_PATH);
-  if (!config) return setup;
-
-  const workflows = setup.artifacts.filter(({ path }) => path !== ONBOARDING_CONFIG_PATH);
-  const existing = existingConfigArtifacts(rootDir, config.content);
-  const configArtifacts = existing || newConfigArtifacts(rootDir, project, config.content);
-  return Object.assign({}, setup, { artifacts: configArtifacts.concat(workflows) });
+  codependence: Record<string, unknown> | string,
+): OnboardingSetup["artifacts"][number] => {
+  const path = MANIFEST_FILES.PACKAGE_JSON;
+  const packageJson = JSON.parse(fs.readFileSync(join(rootDir, path), "utf8"));
+  const updatedPackage = Object.assign({}, packageJson, { codependence });
+  const content = `${JSON.stringify(updatedPackage, null, 2)}\n`;
+  return { path, content };
 };
 
 const assertOnboardingWrites = (rootDir: string, setup: OnboardingSetup, force: boolean): void => {
@@ -459,6 +678,24 @@ const assertOnboardingWrites = (rootDir: string, setup: OnboardingSetup, force: 
   throw new Error(
     `Refusing to overwrite onboarding files: ${existing.map(({ path }) => path).join(", ")}`,
   );
+};
+
+const writeConfiguredOnboarding = (
+  rootDir: string,
+  answers: OnboardingAnswers,
+  setup: OnboardingSetup,
+  options: Record<string, unknown>,
+): OnboardingSetup => {
+  const snapshots = snapshotOnboardingArtifacts(rootDir, setup.artifacts);
+  writeOnboardingArtifacts(rootDir, setup);
+  if (!needsGeneratedWorkflows(answers, setup)) return setup;
+  try {
+    const workflows = generatedOnboardingWorkflows(rootDir, options);
+    return Object.assign({}, setup, { artifacts: setup.artifacts.concat(workflows) });
+  } catch (cause) {
+    restoreOnboardingArtifacts(rootDir, snapshots);
+    throw cause;
+  }
 };
 
 const writeOnboardingArtifacts = (rootDir: string, setup: OnboardingSetup): void => {
@@ -512,24 +749,6 @@ const generatedOnboardingWorkflows = (
   }));
 };
 
-const writeConfiguredOnboarding = (
-  rootDir: string,
-  answers: OnboardingAnswers,
-  setup: OnboardingSetup,
-  options: Record<string, unknown>,
-): OnboardingSetup => {
-  const snapshots = snapshotOnboardingArtifacts(rootDir, setup.artifacts);
-  writeOnboardingArtifacts(rootDir, setup);
-  if (!needsGeneratedWorkflows(answers, setup)) return setup;
-  try {
-    const workflows = generatedOnboardingWorkflows(rootDir, options);
-    return Object.assign({}, setup, { artifacts: setup.artifacts.concat(workflows) });
-  } catch (cause) {
-    restoreOnboardingArtifacts(rootDir, snapshots);
-    throw cause;
-  }
-};
-
 const installOnboardingCli = async (
   rootDir: string,
   answers: OnboardingAnswers,
@@ -569,87 +788,6 @@ const printOnboardingResult = (
   logger.print(
     `Save it as ${setup.tokenSetup.secretName}: ${setup.tokenSetup.repositorySecretUrl}`,
   );
-};
-
-interface ConfiguredOnboarding {
-  answers: OnboardingAnswers;
-  project: OnboardingProject;
-  setup: OnboardingSetup;
-}
-
-const configureOnboarding = async (
-  prompt: Prompt,
-  project: OnboardingProject,
-  options: Record<string, unknown>,
-): Promise<ConfiguredOnboarding> => {
-  const answers = await collectOnboardingAnswers(prompt, project, options);
-  const versionedProject = await ensureOnboardingVersion(
-    prompt,
-    project,
-    answers.enforcement,
-    options,
-  );
-  const workflow = project.manifests.every(({ manager }) => NODE_MANAGERS.has(manager));
-  const tokenSecret = workflow ? undefined : stringOption(options.tokenSecret);
-  const setup = createOnboardingSetup(versionedProject, answers, { workflow, tokenSecret });
-  return { answers, project: versionedProject, setup };
-};
-
-const applyOnboarding = async (
-  rootDir: string,
-  configured: ConfiguredOnboarding,
-  options: Record<string, unknown>,
-): Promise<void> => {
-  const { answers, project } = configured;
-  const setup = prepareOnboardingSetup(rootDir, project, configured.setup);
-  const existingPaths = new Set(
-    setup.artifacts
-      .filter(({ path }) => fs.existsSync(join(rootDir, path)))
-      .map(({ path }) => path),
-  );
-  assertOnboardingWrites(rootDir, setup, Boolean(options.force));
-  const showProgress = !suppressOutput(options);
-  await installOnboardingCli(rootDir, answers, setup, {
-    skipInstall: Boolean(options.skipInstall),
-    showProgress,
-  });
-  const resolvedVersions = Object.entries(project.toolVersions || {}).map(
-    ([manager, version]) => `${manager}=${version}`,
-  );
-  const assignments = stringListOption(options.version).filter((value) => value.includes("="));
-  const version = assignments.concat(resolvedVersions);
-  const workflowOptions = Object.assign({}, options, { version });
-  const writtenSetup = writeConfiguredOnboarding(rootDir, answers, setup, workflowOptions);
-  printOnboardingResult(project, writtenSetup, existingPaths);
-};
-
-const runOnboardingPrompt = async (
-  rootDir: string,
-  project: OnboardingProject,
-  options: Record<string, unknown>,
-): Promise<void> => {
-  const prompt = new Prompt();
-  try {
-    const configured = await configureOnboarding(prompt, project, options);
-    await applyOnboarding(rootDir, configured, options);
-  } finally {
-    prompt.close();
-  }
-};
-
-const onboardingWorkflow = async (options: Record<string, unknown>): Promise<void> => {
-  const rootDir = resolve(stringOption(options.rootDir) || process.cwd());
-  const files = collectOnboardingFiles(rootDir);
-  const project = analyzeOnboardingProject(files);
-  await runOnboardingPrompt(rootDir, project, options);
-};
-
-export const onboardAction = async (options: Record<string, unknown>): Promise<void> => {
-  try {
-    await onboardingWorkflow(options);
-  } catch (cause) {
-    throw onboardingError(cause);
-  }
 };
 
 const configuredTargets = (rootDir: string): CodependenceTarget[] => {
@@ -699,6 +837,9 @@ const selectManagers = (
   return selected;
 };
 
+const parseAssignments = (values: string[] = [], label: string): Map<string, string> =>
+  new Map(values.map((value) => assignment(value, label)));
+
 const assignment = (value: string, label: string): readonly [string, string] => {
   const match = value.match(ASSIGNMENT_PATTERN);
   if (match) return [match[1], match[2]];
@@ -706,11 +847,68 @@ const assignment = (value: string, label: string): readonly [string, string] => 
   throw new Error(`${label} must use name=value entries: ${value}`);
 };
 
-const parseAssignments = (values: string[] = [], label: string): Map<string, string> =>
-  new Map(values.map((value) => assignment(value, label)));
+const resolveVersions = (
+  rootDir: string,
+  targets: CodependenceTarget[],
+  managers: DependencyManager[],
+  overrides: Map<string, string>,
+): Map<DependencyManager, string> => {
+  const roots = targetRoots(rootDir, targets);
+  const versioned = managers.filter((manager) => VERSIONED_MANAGERS.has(manager));
+  const entries = versioned.map(
+    (manager) => [manager, resolveVersion(rootDir, manager, roots, overrides)] as const,
+  );
+  const missing = entries.filter(([, version]) => !version).map(([manager]) => manager);
 
-const readFile = (path: string): string =>
-  fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "";
+  if (missing.length > 0) {
+    const examples = missing.map((manager) => `${manager}=<version>`).join(" ");
+    throw new Error(
+      `Missing exact tool version for: ${missing.join(", ")}. Pass --version ${examples}.`,
+    );
+  }
+
+  return new Map(entries);
+};
+
+const targetRoots = (
+  rootDir: string,
+  targets: CodependenceTarget[],
+): Map<DependencyManager, string> =>
+  new Map(targets.map((target) => [target.manager, resolve(rootDir, target.rootDir || ".")]));
+
+const resolveVersion = (
+  rootDir: string,
+  manager: DependencyManager,
+  roots: Map<DependencyManager, string>,
+  overrides: Map<string, string>,
+): string => {
+  const targetDir = roots.get(manager) || rootDir;
+  const version = overrides.get(manager) || detectedVersion(rootDir, targetDir, manager);
+  return version ? exactVersion(manager, version) : "";
+};
+
+const detectedVersion = (
+  rootDir: string,
+  targetDir: string,
+  manager: DependencyManager,
+): string => {
+  const packageManagerVersion = NODE_MANAGERS.has(manager)
+    ? readPackageManagerVersion(targetDir, manager)
+    : "";
+  const goVersion = manager === LANGUAGES.GO ? readGoVersion(targetDir) : "";
+  const rustVersion = manager === LANGUAGES.RUST ? readRustVersion(targetDir) : "";
+  const targetMetadataVersion = metadataVersion(targetDir, manager);
+  const rootMetadataVersion = targetDir === rootDir ? "" : metadataVersion(rootDir, manager);
+
+  const versions = [
+    packageManagerVersion,
+    goVersion,
+    rustVersion,
+    targetMetadataVersion,
+    rootMetadataVersion,
+  ];
+  return versions.find(Boolean) ?? "";
+};
 
 const readPackageManagerVersion = (rootDir: string, manager: DependencyManager): string => {
   const content = readFile(join(rootDir, MANIFEST_FILES.PACKAGE_JSON));
@@ -747,13 +945,10 @@ const readRustVersion = (rootDir: string): string => {
   return legacyChannel || toolchain.trim();
 };
 
-const escapedPattern = (value: string): string =>
-  value.replace(REGEX_SPECIAL_CHARACTERS_PATTERN, "\\$&");
-
-const managerVersionPattern = (pattern: string, manager: string): RegExp => {
-  const managerPattern = escapedPattern(manager);
-  return new RegExp(pattern.replace(MANAGER_PLACEHOLDER, managerPattern), "m");
-};
+const metadataVersion = (rootDir: string, manager: DependencyManager): string =>
+  readMiseVersion(rootDir, manager) ||
+  readToolVersionsVersion(rootDir, manager) ||
+  readEnvironmentVersion(rootDir, manager);
 
 const readMiseVersion = (rootDir: string, manager: DependencyManager): string => {
   const pattern = managerVersionPattern(MISE_VERSION_PATTERN, manager);
@@ -776,39 +971,16 @@ const readEnvironmentVersion = (rootDir: string, manager: DependencyManager): st
   return content.match(pattern)?.[1] || "";
 };
 
-const targetRoots = (
-  rootDir: string,
-  targets: CodependenceTarget[],
-): Map<DependencyManager, string> =>
-  new Map(targets.map((target) => [target.manager, resolve(rootDir, target.rootDir || ".")]));
+const readFile = (path: string): string =>
+  fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "";
 
-const metadataVersion = (rootDir: string, manager: DependencyManager): string =>
-  readMiseVersion(rootDir, manager) ||
-  readToolVersionsVersion(rootDir, manager) ||
-  readEnvironmentVersion(rootDir, manager);
-
-const detectedVersion = (
-  rootDir: string,
-  targetDir: string,
-  manager: DependencyManager,
-): string => {
-  const packageManagerVersion = NODE_MANAGERS.has(manager)
-    ? readPackageManagerVersion(targetDir, manager)
-    : "";
-  const goVersion = manager === LANGUAGES.GO ? readGoVersion(targetDir) : "";
-  const rustVersion = manager === LANGUAGES.RUST ? readRustVersion(targetDir) : "";
-  const targetMetadataVersion = metadataVersion(targetDir, manager);
-  const rootMetadataVersion = targetDir === rootDir ? "" : metadataVersion(rootDir, manager);
-
-  const versions = [
-    packageManagerVersion,
-    goVersion,
-    rustVersion,
-    targetMetadataVersion,
-    rootMetadataVersion,
-  ];
-  return versions.find(Boolean) ?? "";
+const managerVersionPattern = (pattern: string, manager: string): RegExp => {
+  const managerPattern = escapedPattern(manager);
+  return new RegExp(pattern.replace(MANAGER_PLACEHOLDER, managerPattern), "m");
 };
+
+const escapedPattern = (value: string): string =>
+  value.replace(REGEX_SPECIAL_CHARACTERS_PATTERN, "\\$&");
 
 const exactVersion = (manager: DependencyManager, version: string): string => {
   const isRust = manager === LANGUAGES.RUST;
@@ -820,48 +992,6 @@ const exactVersion = (manager: DependencyManager, version: string): string => {
 
   throw new Error(`${manager} requires an exact tool version, received: ${version}`);
 };
-
-const resolveVersion = (
-  rootDir: string,
-  manager: DependencyManager,
-  roots: Map<DependencyManager, string>,
-  overrides: Map<string, string>,
-): string => {
-  const targetDir = roots.get(manager) || rootDir;
-  const version = overrides.get(manager) || detectedVersion(rootDir, targetDir, manager);
-  return version ? exactVersion(manager, version) : "";
-};
-
-const resolveVersions = (
-  rootDir: string,
-  targets: CodependenceTarget[],
-  managers: DependencyManager[],
-  overrides: Map<string, string>,
-): Map<DependencyManager, string> => {
-  const roots = targetRoots(rootDir, targets);
-  const versioned = managers.filter((manager) => VERSIONED_MANAGERS.has(manager));
-  const entries = versioned.map(
-    (manager) => [manager, resolveVersion(rootDir, manager, roots, overrides)] as const,
-  );
-  const missing = entries.filter(([, version]) => !version).map(([manager]) => manager);
-
-  if (missing.length > 0) {
-    const examples = missing.map((manager) => `${manager}=<version>`).join(" ");
-    throw new Error(
-      `Missing exact tool version for: ${missing.join(", ")}. Pass --version ${examples}.`,
-    );
-  }
-
-  return new Map(entries);
-};
-
-const groupedManagers = (managers: DependencyManager[]): Map<WorkflowArea, DependencyManager[]> =>
-  managers.reduce((groups, manager) => {
-    const area = areaForManager(manager);
-    const values = groups.get(area) || [];
-    groups.set(area, values.concat(manager));
-    return groups;
-  }, new Map<WorkflowArea, DependencyManager[]>());
 
 const workflowDefinitions = (
   managers: DependencyManager[],
@@ -884,78 +1014,13 @@ const workflowDefinitions = (
   });
 };
 
-const commandRootsForTarget = (
-  target: CodependenceTarget,
-  rootDir: string,
-  useManifestDirectories: boolean,
-): string[] => {
-  const targetRoot = resolve(rootDir, target.rootDir || ".");
-  const files = target.files || [];
-  const hasManifestScope = files.length > 0 && !NODE_MANAGERS.has(target.manager);
-  const useManifestPaths = useManifestDirectories && hasManifestScope;
-  const ignore = target.ignore ?? DEFAULT_IGNORE_PATTERNS.slice();
-  const matches = useManifestPaths ? glob(files, { cwd: targetRoot, ignore }) : [];
-  const directories = matches.map((file) => dirname(resolve(targetRoot, file)));
-  const roots = directories.length > 0 ? directories : [targetRoot];
-  return roots.map((directory) => {
-    const path = relative(rootDir, directory).replaceAll("\\", "/");
-    return path || ".";
-  });
-};
-
-const managerCommands = (
-  manager: DependencyManager,
-  targets: CodependenceTarget[],
-  overrides: Map<string, string>,
-  rootDir: string,
-): string[] => {
-  const command = overrides.get(manager) || defaultManagerCommand(manager);
-  const useManifestDirectories = !overrides.has(manager);
-  const roots = targets
-    .filter((target) => target.manager === manager)
-    .flatMap((target) => commandRootsForTarget(target, rootDir, useManifestDirectories));
-
-  return Array.from(new Set(roots.map((rootDir) => commandForRoot(command, rootDir))));
-};
-
-const postUpdateCommand = (
-  definition: WorkflowDefinition,
-  targets: CodependenceTarget[],
-  overrides: Map<string, string>,
-  rootDir: string,
-): string => {
-  const areaOverride = overrides.get(definition.area);
-  const areaIsManager = definition.managers.includes(definition.area as DependencyManager);
-  const shouldUseAreaOverride = Boolean(areaOverride) && !areaIsManager;
-  if (shouldUseAreaOverride) return areaOverride;
-
-  const commands = definition.managers.flatMap((manager) =>
-    managerCommands(manager, targets, overrides, rootDir),
-  );
-  return Array.from(new Set(commands)).join(" && ");
-};
-
-const workflowPath = (rootDir: string, area: WorkflowArea): string =>
-  join(rootDir, ".github", "workflows", `codependence-${area}.yml`);
-
-const workflowTargetsManager = (content: string, manager: DependencyManager): boolean => {
-  const lines = content.split("\n");
-  const targetIndex = lines.findIndex((line) => line.trimStart().startsWith("targets:"));
-  if (targetIndex === -1) return false;
-
-  const targetLine = lines[targetIndex];
-  const targetValue = targetLine.trim().slice("targets:".length).trim();
-  if (targetValue !== "|") return targetValue === manager;
-
-  const indentation = targetLine.search(/\S/);
-  const followingLines = lines.slice(targetIndex + 1);
-  const boundaryIndex = followingLines.findIndex(
-    (line) => line.trim().length > 0 && line.search(/\S/) <= indentation,
-  );
-  const targetLines =
-    boundaryIndex === -1 ? followingLines : followingLines.slice(0, boundaryIndex);
-  return targetLines.some((line) => line.trim() === manager);
-};
+const groupedManagers = (managers: DependencyManager[]): Map<WorkflowArea, DependencyManager[]> =>
+  managers.reduce((groups, manager) => {
+    const area = areaForManager(manager);
+    const values = groups.get(area) || [];
+    groups.set(area, values.concat(manager));
+    return groups;
+  }, new Map<WorkflowArea, DependencyManager[]>());
 
 const legacyInfrastructureWorkflowPath = (
   rootDir: string,
@@ -987,6 +1052,25 @@ const migrateLegacyInfrastructureWorkflow = (path: string): void => {
     .filter((line) => line.trim() !== LANGUAGES.DOCKER)
     .join("\n");
   fs.writeFileSync(path, workflow);
+};
+
+const workflowTargetsManager = (content: string, manager: DependencyManager): boolean => {
+  const lines = content.split("\n");
+  const targetIndex = lines.findIndex((line) => line.trimStart().startsWith("targets:"));
+  if (targetIndex === -1) return false;
+
+  const targetLine = lines[targetIndex];
+  const targetValue = targetLine.trim().slice("targets:".length).trim();
+  if (targetValue !== "|") return targetValue === manager;
+
+  const indentation = targetLine.search(/\S/);
+  const followingLines = lines.slice(targetIndex + 1);
+  const boundaryIndex = followingLines.findIndex(
+    (line) => line.trim().length > 0 && line.search(/\S/) <= indentation,
+  );
+  const targetLines =
+    boundaryIndex === -1 ? followingLines : followingLines.slice(0, boundaryIndex);
+  return targetLines.some((line) => line.trim() === manager);
 };
 
 const assertSafeWrites = (rootDir: string, paths: string[], force: boolean): void => {
@@ -1051,73 +1135,61 @@ const writeWorkflows = (
   });
 };
 
-export const initGitHubActions = (options: InitGitHubActionsOptions = {}): string[] => {
-  const rootDir = resolve(options.rootDir || process.cwd());
-  const targets = configuredTargets(rootDir);
-  const managers = selectManagers(targets, options.targets);
-  const versionsInput = parseAssignments(options.versions, "Versions");
-  const commands = parseAssignments(options.postUpdateCommands, "Post-update commands");
-  const schedules = parseAssignments(options.schedules, "Schedules");
-  const areas = new Set(managers.map(areaForManager));
-  const managerNames = new Set<string>(managers);
-  const commandKeys = new Set<string>(Array.from(managerNames).concat(Array.from(areas)));
+const postUpdateCommand = (
+  definition: WorkflowDefinition,
+  targets: CodependenceTarget[],
+  overrides: Map<string, string>,
+  rootDir: string,
+): string => {
+  const areaOverride = overrides.get(definition.area);
+  const areaIsManager = definition.managers.includes(definition.area as DependencyManager);
+  const shouldUseAreaOverride = areaOverride && !areaIsManager;
+  if (shouldUseAreaOverride) return areaOverride;
 
-  assertAssignmentKeys(versionsInput, managerNames, "version manager(s)");
-  assertAssignmentKeys(commands, commandKeys, "post-update command target(s)");
-  assertAssignmentKeys(schedules, areas, "schedule area(s)");
-  assertSchedules(schedules);
+  const commands = definition.managers.flatMap((manager) =>
+    managerCommands(manager, targets, overrides, rootDir),
+  );
+  return Array.from(new Set(commands)).join(" && ");
+};
 
-  const versions = resolveVersions(rootDir, targets, managers, versionsInput);
-  const definitions = workflowDefinitions(managers, schedules);
-  const paths = definitions.map(({ area }) => workflowPath(rootDir, area));
-  const force = Boolean(options.force);
-  const writesInfrastructure = areas.has("infrastructure");
-  const legacyPath = writesInfrastructure
-    ? undefined
-    : legacyInfrastructureWorkflowPath(rootDir, managers);
-  const protectedPaths = legacyPath ? paths.concat(legacyPath) : paths;
-  assertSafeWrites(rootDir, protectedPaths, force);
-  writeWorkflows(rootDir, targets, definitions, {
-    versions,
-    commands,
-    secretName: tokenSecret(options.tokenSecret),
+const managerCommands = (
+  manager: DependencyManager,
+  targets: CodependenceTarget[],
+  overrides: Map<string, string>,
+  rootDir: string,
+): string[] => {
+  const command = overrides.get(manager) || defaultManagerCommand(manager);
+  const useManifestDirectories = !overrides.has(manager);
+  const roots = targets
+    .filter((target) => target.manager === manager)
+    .flatMap((target) => commandRootsForTarget(target, rootDir, useManifestDirectories));
+
+  return Array.from(new Set(roots.map((rootDir) => commandForRoot(command, rootDir))));
+};
+
+const commandRootsForTarget = (
+  target: CodependenceTarget,
+  rootDir: string,
+  useManifestDirectories: boolean,
+): string[] => {
+  const targetRoot = resolve(rootDir, target.rootDir || ".");
+  const files = target.files || [];
+  const hasManifestScope = files.length > 0 && !NODE_MANAGERS.has(target.manager);
+  const useManifestPaths = useManifestDirectories && hasManifestScope;
+  const ignore = target.ignore ?? DEFAULT_IGNORE_PATTERNS.slice();
+  const matches = useManifestPaths ? glob(files, { cwd: targetRoot, ignore }) : [];
+  const directories = matches.map((file) => dirname(resolve(targetRoot, file)));
+  const roots = directories.length > 0 ? directories : [targetRoot];
+  return roots.map((directory) => {
+    const path = relative(rootDir, directory).replaceAll("\\", "/");
+    return path || ".";
   });
-  const migrationPath = force ? legacyPath : undefined;
-  if (!migrationPath) return paths;
-  migrateLegacyInfrastructureWorkflow(migrationPath);
-  return paths;
 };
 
-const initActions = (options: Record<string, unknown>, positionalTargets: string[]): void => {
-  const requestedTargets = stringListOption(options.target);
-  const targets = requestedTargets.length > 0 ? requestedTargets : positionalTargets;
-  const paths = initGitHubActions({
-    force: Boolean(options.force),
-    postUpdateCommands: stringListOption(options.postUpdateCommand),
-    rootDir: stringOption(options.rootDir),
-    schedules: stringListOption(options.schedule),
-    targets: targets as DependencyManager[],
-    tokenSecret: stringOption(options.tokenSecret),
-    versions: stringListOption(options.version),
-  });
-
-  paths.forEach((path) => logger.info(`Created ${path}`));
-};
-
-const validateRequestedInitDeps = (
-  requestedDeps: string[],
-  allDeps: Record<string, string>,
-): void => {
-  const missingDeps = requestedDeps.filter((dep) => allDeps[dep] === undefined);
-  if (missingDeps.length === 0) return;
-
-  throw new Error(`Requested dependencies not found in package.json: ${missingDeps.join(", ")}`);
-};
+const workflowPath = (rootDir: string, area: WorkflowArea): string =>
+  join(rootDir, ".github", "workflows", `codependence-${area}.yml`);
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
-const publicConfigOptions = (options: Options): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(options).filter(([key]) => !INTERNAL_OPTION_FIELDS.has(key)));
 
 const omitOverriddenTargets = (
   config: Record<string, unknown>,
@@ -1128,100 +1200,6 @@ const omitOverriddenTargets = (
 
   const { targets: _targets, ...flatConfig } = config;
   return flatConfig;
-};
-
-export const mergeConfigs = (
-  options: Options,
-  baseConfig: Record<string, unknown>,
-  pathConfig: Record<string, unknown>,
-): Options => {
-  const hasPathConfig = Object.keys(pathConfig).length > 0;
-  const selectedBaseConfig = hasPathConfig ? {} : baseConfig;
-  const codependenceConfig = pathConfig.codependence;
-  const hasCodependenceKey = typeof codependenceConfig === "object" && codependenceConfig !== null;
-  const normalizedPathConfig = hasCodependenceKey
-    ? (codependenceConfig as Record<string, unknown>)
-    : pathConfig;
-  const effectiveBaseConfig = omitOverriddenTargets(selectedBaseConfig, options);
-  const effectivePathConfig = omitOverriddenTargets(normalizedPathConfig, options);
-
-  const mergedConfig = Object.assign({}, effectiveBaseConfig, effectivePathConfig, options, {
-    isCLI: true,
-  });
-  const hasExplicitUpdate = Boolean(options.update);
-  const hasExplicitDryRun = options.dryRun !== undefined;
-  const hasInheritedDryRun = Boolean(mergedConfig.dryRun);
-  const shouldDisableInheritedDryRun =
-    hasExplicitUpdate && hasInheritedDryRun && !hasExplicitDryRun;
-  let updatedConfig = mergedConfig;
-  if (shouldDisableInheritedDryRun) {
-    updatedConfig = Object.assign({}, mergedConfig, { dryRun: false });
-  }
-
-  const {
-    config: _usedConfig,
-    searchPath: _usedSearchPath,
-    isTestingCLI: _isTestingCLI,
-    isTestingAction: _isTestingAction,
-    ...updatedOptions
-  } = updatedConfig;
-
-  return updatedOptions as Options;
-};
-
-const validateEffectiveConfig = (options: Options): void => {
-  const result = validateConfig(publicConfigOptions(options));
-  if (result.valid) return;
-
-  throw new Error(`Invalid config\n${formatValidationErrors(result.errors)}`);
-};
-
-const withDefaultMode = (options: Options): Options => {
-  const hasConfiguredMode = Boolean(options.targets || options.mode);
-  if (hasConfiguredMode) return options;
-
-  const hasCodependencies = Boolean(options.codependencies?.length);
-  if (options.permissive) return Object.assign({}, options, { mode: "precise" });
-  const hasExplicitPermissive = options.permissive !== undefined;
-  const shouldUseVerboseMode = hasExplicitPermissive || hasCodependencies;
-  if (shouldUseVerboseMode) {
-    return Object.assign({}, options, { mode: "verbose" });
-  }
-
-  return Object.assign({}, options, { mode: "precise" });
-};
-
-const runTarget = async (
-  result: TargetRunResult,
-  options: CheckFiles,
-  onProgress: ProgressHandler,
-  onBeforeOutput: NonNullable<CheckFiles["onBeforeOutput"]>,
-): Promise<TargetRunResult> => {
-  let targetFailed = false;
-  const onDeferredFailure = () => {
-    targetFailed = true;
-  };
-  const checkOptions = Object.assign({}, options, {
-    onProgress,
-    onBeforeOutput,
-    deferFailure: true,
-    onDeferredFailure,
-  });
-  const diffs = await programDependencies.checkFiles(checkOptions);
-  const allDiffs = diffs ? result.diffs.concat(diffs) : result.diffs;
-  const failed = result.failed || targetFailed;
-  return { diffs: allDiffs, failed };
-};
-
-const runTargets = (
-  targets: CheckFiles[],
-  onProgress: ProgressHandler,
-  onBeforeOutput: NonNullable<CheckFiles["onBeforeOutput"]> = () => {},
-): Promise<TargetRunResult> => {
-  return targets.reduce(
-    async (result, target) => runTarget(await result, target, onProgress, onBeforeOutput),
-    Promise.resolve<TargetRunResult>({ diffs: [], failed: false }),
-  );
 };
 
 const loadActionConfigs = (options: Options): ActionConfigs => {
@@ -1243,16 +1221,70 @@ const loadActionConfigs = (options: Options): ActionConfigs => {
   return { baseConfig: normalizedConfig, pathConfig: {} };
 };
 
+const assertLoadedConfig = (config: Record<string, unknown>): void => {
+  if (!("config" in config)) return;
+  assertValidConfig(config);
+};
+
+const assertValidConfig = (config: Record<string, unknown>): void => {
+  const result = validateConfig(config, { requirePolicy: false });
+  if (result.valid) return;
+  throw new Error(`Invalid config\n${formatValidationErrors(result.errors)}`);
+};
+
 const actionLogLevel = (options: Options): "verbose" | "debug" | "info" => {
   if (options.verbose) return "verbose";
   if (options.debug) return "debug";
   return "info";
 };
 
-const actionStatusText = (packageName?: string, current?: number, total?: number): string => {
-  const base = `🤼‍♀️ ${gradient("codependence")}`;
-  if (!packageName) return `${base} wrestling...`;
-  return `${base} checking ${packageName} (${current}/${total})`;
+const executeAction = async (mergedOptions: Options, actionLogger: Logger): Promise<void> => {
+  const options = withDefaultMode(mergedOptions);
+  validateEffectiveConfig(options);
+  const targets = expandTargets(options);
+  if (options.dryRun)
+    actionLogger.print(cyan(`\n${SYMBOLS.info} Dry run - no files will be modified\n`));
+  if (options.watch) {
+    await runWatchMode(targets);
+    return;
+  }
+  const startTime = Date.now();
+  const shouldShowStatus = options.format === undefined && !suppressOutput(options);
+  const status = createActionStatus(shouldShowStatus, actionLogger);
+  const result = await runTargets(targets, status.onProgress, status.stop).catch((err: unknown) => {
+    status.stop();
+    throw err;
+  });
+  const duration = Date.now() - startTime;
+  printActionResult(options, actionLogger, { ...result, duration }, status);
+};
+
+const suppressOutput = (options: { quiet?: unknown; silent?: unknown }): boolean =>
+  Boolean(options.quiet) || Boolean(options.silent);
+
+const validateEffectiveConfig = (options: Options): void => {
+  const result = validateConfig(publicConfigOptions(options));
+  if (result.valid) return;
+
+  throw new Error(`Invalid config\n${formatValidationErrors(result.errors)}`);
+};
+
+const publicConfigOptions = (options: Options): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(options).filter(([key]) => !INTERNAL_OPTION_FIELDS.has(key)));
+
+const withDefaultMode = (options: Options): Options => {
+  const hasConfiguredMode = Boolean(options.targets || options.mode);
+  if (hasConfiguredMode) return options;
+
+  const hasCodependencies = Boolean(options.codependencies?.length);
+  if (options.permissive) return Object.assign({}, options, { mode: "precise" });
+  const hasExplicitPermissive = options.permissive !== undefined;
+  const shouldUseVerboseMode = hasExplicitPermissive || hasCodependencies;
+  if (shouldUseVerboseMode) {
+    return Object.assign({}, options, { mode: "verbose" });
+  }
+
+  return Object.assign({}, options, { mode: "precise" });
 };
 
 const createActionStatus = (show: boolean, actionLogger: Logger): ActionStatus => {
@@ -1281,24 +1313,19 @@ const createActionStatus = (show: boolean, actionLogger: Logger): ActionStatus =
   };
 };
 
-const printFormattedActionResult = (
-  options: Options,
-  actionLogger: Logger,
-  result: TargetRunResult & { duration: number },
-): void => {
-  const dependencyInfo: DependencyInfo[] = result.diffs.map((diff) => ({
-    name: diff.package,
-    current: diff.current,
-    latest: diff.latest,
-    isPinned: diff.isPinned,
-  }));
-  const formattedOutput = format(dependencyInfo, options.format || "table", result.duration);
-  if (!options.outputFile) {
-    actionLogger.print(formattedOutput);
-    return;
-  }
-  fs.writeFileSync(options.outputFile, formattedOutput);
-  actionLogger.print(`Output written to ${options.outputFile}`);
+const shouldUseStatusSpinner = (shouldShowStatus: boolean): boolean => {
+  if (!shouldShowStatus) return false;
+  if (isCiOutput()) return false;
+
+  return Boolean(process.stdout.isTTY);
+};
+
+const isCiOutput = (): boolean => Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
+
+const actionStatusText = (packageName?: string, current?: number, total?: number): string => {
+  const base = `🤼‍♀️ ${gradient("codependence")}`;
+  if (!packageName) return `${base} wrestling...`;
+  return `${base} checking ${packageName} (${current}/${total})`;
 };
 
 const printActionResult = (
@@ -1320,65 +1347,24 @@ const printActionResult = (
   if (options.verbose) showPerformanceMetrics(result.duration);
 };
 
-const executeAction = async (mergedOptions: Options, actionLogger: Logger): Promise<void> => {
-  const options = withDefaultMode(mergedOptions);
-  validateEffectiveConfig(options);
-  const targets = expandTargets(options);
-  if (options.dryRun)
-    actionLogger.print(cyan(`\n${SYMBOLS.info} Dry run - no files will be modified\n`));
-  if (options.watch) {
-    await runWatchMode(targets);
+const printFormattedActionResult = (
+  options: Options,
+  actionLogger: Logger,
+  result: TargetRunResult & { duration: number },
+): void => {
+  const dependencyInfo: DependencyInfo[] = result.diffs.map((diff) => ({
+    name: diff.package,
+    current: diff.current,
+    latest: diff.latest,
+    isPinned: diff.isPinned,
+  }));
+  const formattedOutput = format(dependencyInfo, options.format || "table", result.duration);
+  if (!options.outputFile) {
+    actionLogger.print(formattedOutput);
     return;
   }
-  const startTime = Date.now();
-  const shouldShowStatus = options.format === undefined && !suppressOutput(options);
-  const status = createActionStatus(shouldShowStatus, actionLogger);
-  const result = await runTargets(targets, status.onProgress, status.stop).catch((err: unknown) => {
-    status.stop();
-    throw err;
-  });
-  const duration = Date.now() - startTime;
-  printActionResult(options, actionLogger, { ...result, duration }, status);
-};
-
-export async function action(options: Options = {}): Promise<void | Options> {
-  const { baseConfig, pathConfig } = loadActionConfigs(options);
-  const mergedOptions = mergeConfigs(options, baseConfig, pathConfig);
-  const loggerConfig = {
-    level: actionLogLevel(mergedOptions),
-    silent: suppressOutput(mergedOptions),
-  };
-  const actionLogger = createLogger(loggerConfig);
-  const isTestingCLI = Boolean((options as Record<string, unknown>).isTestingCLI);
-  const isTestingAction = Boolean((options as Record<string, unknown>).isTestingAction);
-  if (isTestingCLI) {
-    logger.print({ updatedOptions: mergedOptions });
-    return;
-  }
-  if (isTestingAction) return mergedOptions;
-  try {
-    await executeAction(mergedOptions, actionLogger);
-  } catch (err) {
-    actionLogger.error(errorMessage(err));
-    process.exit(CLI_ERROR_EXIT_CODE);
-  }
-}
-
-export const formatPerformanceMetrics = (
-  duration: number,
-  stats: { hits: number; misses: number; size: number },
-  hitRate: number,
-): string[] => {
-  const hasCache = stats.size > 0;
-  const cacheLines = hasCache
-    ? [
-        `  ${SYMBOLS.info} Cache: ${stats.hits} hits, ${stats.misses} misses (${hitRate.toFixed(1)}% hit rate)`,
-        `  ${SYMBOLS.info} ${stats.size} packages cached\n`,
-      ]
-    : [`  ${SYMBOLS.info} No cache hits (first run)\n`];
-  return [`\n${SYMBOLS.arrow} Performance:`, `  ${SYMBOLS.dot} Completed in ${duration}ms`].concat(
-    cacheLines,
-  );
+  fs.writeFileSync(options.outputFile, formattedOutput);
+  actionLogger.print(`Output written to ${options.outputFile}`);
 };
 
 const showPerformanceMetrics = (duration: number): void => {
@@ -1422,6 +1408,39 @@ const runWatchMode = async (targets: CheckFiles[]): Promise<void> => {
   setInterval(checkDependencies, 30000);
 };
 
+const runTargets = (
+  targets: CheckFiles[],
+  onProgress: ProgressHandler,
+  onBeforeOutput: NonNullable<CheckFiles["onBeforeOutput"]> = () => {},
+): Promise<TargetRunResult> => {
+  return targets.reduce(
+    async (result, target) => runTarget(await result, target, onProgress, onBeforeOutput),
+    Promise.resolve<TargetRunResult>({ diffs: [], failed: false }),
+  );
+};
+
+const runTarget = async (
+  result: TargetRunResult,
+  options: CheckFiles,
+  onProgress: ProgressHandler,
+  onBeforeOutput: NonNullable<CheckFiles["onBeforeOutput"]>,
+): Promise<TargetRunResult> => {
+  let targetFailed = false;
+  const onDeferredFailure = () => {
+    targetFailed = true;
+  };
+  const checkOptions = Object.assign({}, options, {
+    onProgress,
+    onBeforeOutput,
+    deferFailure: true,
+    onDeferredFailure,
+  });
+  const diffs = await programDependencies.checkFiles(checkOptions);
+  const allDiffs = diffs ? result.diffs.concat(diffs) : result.diffs;
+  const failed = result.failed || targetFailed;
+  return { diffs: allDiffs, failed };
+};
+
 const hasPackageConfig = (path: string): boolean => {
   if (!fs.existsSync(path)) return false;
   try {
@@ -1458,27 +1477,27 @@ const initPackageDependencies = (
   return allDeps;
 };
 
-const promptForPinnedDependencies = async (
-  prompt: Prompt,
+const validateRequestedInitDeps = (
+  requestedDeps: string[],
   allDeps: Record<string, string>,
-): Promise<string[]> => {
-  logger.print(
-    `\n${SYMBOLS.bullet} In permissive mode, you'll select dependencies to PIN (keep at current version).`,
-  );
-  logger.print("   All other dependencies will be updated to their latest versions.\n");
-  const depChoices = Object.keys(allDeps).map((dep) => ({
-    name: `${dep} (currently: ${allDeps[dep]})`,
-    value: dep,
-  }));
-  const pinnedDeps = await prompt.select(
-    "Select dependencies to PIN at their current versions (others will update to latest):",
-    depChoices,
-  );
-  if (pinnedDeps.length === 0)
-    logger.print(
-      `\n${SYMBOLS.success} Great! All dependencies will be updated to latest versions.`,
-    );
-  return pinnedDeps;
+): void => {
+  const missingDeps = requestedDeps.filter((dep) => allDeps[dep] === undefined);
+  if (missingDeps.length === 0) return;
+
+  throw new Error(`Requested dependencies not found in package.json: ${missingDeps.join(", ")}`);
+};
+
+const resolveInitSelection = (
+  type: InitType | undefined,
+  requestedDeps: string[],
+  allDeps: Record<string, string>,
+): Promise<InitSelection> => {
+  const hasRequestedDeps = requestedDeps.length > 0;
+  const shouldUseRequestedDeps = Boolean(type) || hasRequestedDeps;
+  if (!shouldUseRequestedDeps) return promptForInitSelection(allDeps);
+  const pinnedDeps = hasRequestedDeps ? requestedDeps : Object.keys(allDeps);
+  const outputType = type === "package" ? "package" : "rc";
+  return Promise.resolve({ pinnedDeps, outputType, usePermissive: false });
 };
 
 const promptForInitSelection = async (allDeps: Record<string, string>): Promise<InitSelection> => {
@@ -1512,17 +1531,27 @@ const promptForInitSelection = async (allDeps: Record<string, string>): Promise<
   return { pinnedDeps, outputType, usePermissive };
 };
 
-const resolveInitSelection = (
-  type: InitType | undefined,
-  requestedDeps: string[],
+const promptForPinnedDependencies = async (
+  prompt: Prompt,
   allDeps: Record<string, string>,
-): Promise<InitSelection> => {
-  const hasRequestedDeps = requestedDeps.length > 0;
-  const shouldUseRequestedDeps = Boolean(type) || hasRequestedDeps;
-  if (!shouldUseRequestedDeps) return promptForInitSelection(allDeps);
-  const pinnedDeps = hasRequestedDeps ? requestedDeps : Object.keys(allDeps);
-  const outputType = type === "package" ? "package" : "rc";
-  return Promise.resolve({ pinnedDeps, outputType, usePermissive: false });
+): Promise<string[]> => {
+  logger.print(
+    `\n${SYMBOLS.bullet} In permissive mode, you'll select dependencies to PIN (keep at current version).`,
+  );
+  logger.print("   All other dependencies will be updated to their latest versions.\n");
+  const depChoices = Object.keys(allDeps).map((dep) => ({
+    name: `${dep} (currently: ${allDeps[dep]})`,
+    value: dep,
+  }));
+  const pinnedDeps = await prompt.select(
+    "Select dependencies to PIN at their current versions (others will update to latest):",
+    depChoices,
+  );
+  if (pinnedDeps.length === 0)
+    logger.print(
+      `\n${SYMBOLS.success} Great! All dependencies will be updated to latest versions.`,
+    );
+  return pinnedDeps;
 };
 
 const writeInitConfig = (selection: InitSelection, packageJson: PackageJSON): void => {
@@ -1554,41 +1583,6 @@ const printInitCompletion = ({ pinnedDeps, usePermissive }: InitSelection): void
   logger.print("   • All other dependencies will update to latest versions\n");
 };
 
-export async function initAction(input?: InitInput, codependencies: string[] = []): Promise<void> {
-  try {
-    const hasArrayInput = Array.isArray(input);
-    const type = hasArrayInput ? undefined : input;
-    const requestedDeps = hasArrayInput ? input : codependencies;
-    const hasConfig = fs.existsSync(".codependencerc");
-    const hasPackageJsonConfig = hasPackageConfig(MANIFEST_FILES.PACKAGE_JSON);
-    const hasExistingConfig = hasConfig || hasPackageJsonConfig;
-    if (hasExistingConfig) {
-      logger.warn("Codependence configuration already exists. Skipping initialization.");
-      return;
-    }
-    const packageJson = readInitPackage(MANIFEST_FILES.PACKAGE_JSON);
-    const allDeps = initPackageDependencies(packageJson, requestedDeps);
-    logger.print(`\n🤼‍♀️ Welcome to ${gradient("Codependence")} setup!\n`);
-    logger.print("Codependence helps you manage dependency versions in your project.\n");
-    const selection = await resolveInitSelection(type, requestedDeps, allDeps);
-    writeInitConfig(selection, packageJson);
-    printInitCompletion(selection);
-  } catch (err) {
-    logger.error((err as Error).message || (err as string).toString());
-  }
-}
-
-const guidedInitOptions = (
-  initType: InitType | undefined,
-  initDeps: string[],
-  options: Record<string, unknown>,
-): Record<string, unknown> => {
-  const rootDir = initDeps[0] || stringOption(options.rootDir);
-  const rootOption = rootDir ? { rootDir } : {};
-  const configOptions = initType === "config" ? { enforcement: "local", skipInstall: true } : {};
-  return Object.assign({}, options, rootOption, configOptions);
-};
-
 const runInitCommand = (args: string[], options: Record<string, unknown>): Promise<void> | void => {
   const initType = args.find(isInitType);
   const initIndex = args.indexOf("init");
@@ -1603,50 +1597,57 @@ const runInitCommand = (args: string[], options: Record<string, unknown>): Promi
   return initAction(initType, codependencies);
 };
 
-export async function run(args: string[] = process.argv): Promise<void> {
-  const isVersionRequested = args.length === 3 && args[2] === "--version";
-  if (isVersionRequested) {
-    logger.print(CLI_VERSION);
-    return;
-  }
+const collectInitDeps = (args: string[]): string[] => {
+  const flagIndex = args.findIndex((arg) => arg.startsWith("-"));
+  const positionalArgs = flagIndex === -1 ? args : args.slice(0, flagIndex);
 
-  const parsed = parseArgs(args);
-  const isHelpRequested = Boolean(parsed.options.help);
-  if (isHelpRequested) {
-    showHelp();
-    return;
-  }
-
-  const isStyleguideRequested = Boolean(parsed.options.styleguide);
-  if (isStyleguideRequested) {
-    if (suppressOutput(parsed.options)) return;
-    await runCliStyleguide((message) => logger.print(message));
-    return;
-  }
-
-  const isLegendRequested = Boolean(parsed.options.legend);
-  if (isLegendRequested) {
-    logger.print(formatCliLegend());
-    return;
-  }
-
-  if (parsed.command === "onboard") throw new Error("Unknown command: onboard");
-
-  const isInitCommand = args.includes("init");
-  if (isInitCommand) return runInitCommand(args, parsed.options);
-
-  await action(parsed.options as Options);
-}
-
-export const runBinary = async (argv: BinaryArgv, runProgram: typeof run = run): Promise<void> => {
-  try {
-    await runProgram(normalizeBinaryArgv(argv));
-  } catch (error) {
-    const err = error as Error;
-    logger.error(err.message || err.toString());
-    process.exit(2);
-  }
+  return positionalArgs.filter((arg) => !isInitType(arg));
 };
+
+const isInitType = (value: string | undefined): value is InitType =>
+  INIT_TYPES.includes(value as InitType);
+
+const resolveInitDeps = (optionDeps: unknown, positionalDeps: string[]): string[] => {
+  if (Array.isArray(optionDeps)) return optionDeps as string[];
+
+  return positionalDeps;
+};
+
+const initActions = (options: Record<string, unknown>, positionalTargets: string[]): void => {
+  const requestedTargets = stringListOption(options.target);
+  const targets = requestedTargets.length > 0 ? requestedTargets : positionalTargets;
+  const paths = initGitHubActions({
+    force: Boolean(options.force),
+    postUpdateCommands: stringListOption(options.postUpdateCommand),
+    rootDir: stringOption(options.rootDir),
+    schedules: stringListOption(options.schedule),
+    targets: targets as DependencyManager[],
+    tokenSecret: stringOption(options.tokenSecret),
+    versions: stringListOption(options.version),
+  });
+
+  paths.forEach((path) => logger.info(`Created ${path}`));
+};
+
+const stringListOption = (value: unknown): string[] => {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
+  if (typeof value === "string") return [value];
+  return [];
+};
+
+const guidedInitOptions = (
+  initType: InitType | undefined,
+  initDeps: string[],
+  options: Record<string, unknown>,
+): Record<string, unknown> => {
+  const rootDir = initDeps[0] || stringOption(options.rootDir);
+  const rootOption = rootDir ? { rootDir } : {};
+  const configOptions = initType === "config" ? { enforcement: "local", skipInstall: true } : {};
+  return Object.assign({}, options, rootOption, configOptions);
+};
+
+const stringOption = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
 
 const isDirectExecution = (argv: BinaryArgv): boolean => {
   const scriptPath = argv[1];

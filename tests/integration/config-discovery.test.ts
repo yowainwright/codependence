@@ -15,6 +15,11 @@ import {
   writeFiles,
 } from "./config-discovery-utils";
 
+interface DiscoveryCase {
+  name: string;
+  files: Record<string, string>;
+}
+
 const workspace = createWorkspace("config discovery ");
 let binDirectory: string;
 
@@ -33,7 +38,7 @@ const pointerFiles = {
   "policies/app/package.json": manifest,
   "app/package.json": manifest.replace("4.17.20", "4.17.19"),
 };
-const formatCases = [
+const formatCases: DiscoveryCase[] = [
   { name: "extensionless JSON rc", files: { ".codependencerc": config } },
   { name: "extensionless YAML rc", files: { ".codependencerc": yamlConfig } },
   { name: "JSON rc", files: { ".codependencerc.json": config } },
@@ -84,7 +89,7 @@ parentCases.forEach(({ name, files }) => {
 });
 
 const otherVersion = config.replace("4.17.21", "4.17.22");
-const precedenceCases = [
+const precedenceCases: DiscoveryCase[] = [
   {
     name: "package object before rc",
     files: { "package.json": packageConfig, ".codependencerc": otherVersion },
@@ -128,7 +133,7 @@ precedenceCases.forEach(({ name, files }) => {
   });
 });
 
-const invalidCases = [
+const invalidCases: (DiscoveryCase & { error: RegExp })[] = [
   { name: "malformed rc", files: { ".codependencerc": "{" }, error: /Failed to load config/ },
   { name: "empty rc", files: { ".codependencerc": "" }, error: /Failed to load config/ },
   { name: "whitespace rc", files: { ".codependencerc": " \n\t" }, error: /Failed to load config/ },

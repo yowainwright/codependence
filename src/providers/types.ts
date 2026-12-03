@@ -1,4 +1,5 @@
 import type { LANGUAGES } from "./constants";
+import type { LockfilePolicy } from "../types";
 import type { PYTHON_MANIFEST_TYPES, PYTHON_PACKAGE_MANAGERS } from "./python/constants";
 
 export type ResolvedDependencyVersions = Record<string, Readonly<Record<string, string>>>;
@@ -48,7 +49,7 @@ export interface ProviderOptions {
   yarnConfig?: boolean;
   packageManager?: string;
   isTesting?: boolean;
-  regenerateLockfile?: boolean;
+  regenerateLockfile?: LockfilePolicy;
 }
 
 export interface PackageManagerManifest {

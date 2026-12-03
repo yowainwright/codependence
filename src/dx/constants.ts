@@ -1,7 +1,5 @@
 const ESCAPE_CHARACTER = String.fromCharCode(27);
 
-export const createAnsiPattern = () => new RegExp(`${ESCAPE_CHARACTER}\\[[0-9;]*m`, "g");
-
 export const DEFAULT_WIDTH = 80;
 
 export const ANSI = {
@@ -17,7 +15,9 @@ export const ANSI = {
 } as const;
 
 export const NUMBERED_CHOICE_QUESTION = "\nEnter your choice (number): ";
+
 export const NUMBERED_CHOICES_QUESTION =
   "\nEnter your choices (comma-separated numbers or press Enter for none): ";
 export const NUMBERED_CHOICES_INSTRUCTIONS = "(Use comma-separated numbers, e.g., 1,3,5)\n";
 export const AFFIRMATIVE_ANSWERS: readonly string[] = ["y", "yes"];
+export const createAnsiPattern = () => new RegExp(`${ESCAPE_CHARACTER}\\[[0-9;]*m`, "g");

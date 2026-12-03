@@ -31,8 +31,9 @@ export const VALID_LANGUAGES = [
   LANGUAGES.KUSTOMIZE,
   LANGUAGES.TERRAFORM,
 ] as const;
-export const VALID_MANAGERS = Object.values(NODE_PACKAGE_MANAGERS).concat(
-  Object.values(PYTHON_PACKAGE_MANAGERS),
+export const VALID_MANAGERS = [
+  ...Object.values(NODE_PACKAGE_MANAGERS),
+  ...Object.values(PYTHON_PACKAGE_MANAGERS),
   LANGUAGES.GO,
   LANGUAGES.RUST,
   LANGUAGES.CIRCLECI,
@@ -42,7 +43,7 @@ export const VALID_MANAGERS = Object.values(NODE_PACKAGE_MANAGERS).concat(
   LANGUAGES.KUBERNETES,
   LANGUAGES.KUSTOMIZE,
   LANGUAGES.TERRAFORM,
-);
+];
 export const VALID_LEVELS = ["patch", "minor", "major"] as const;
 export const VALID_MODES = ["verbose", "precise"] as const;
 export const VALID_FORMATS = ["json", "markdown", "table"] as const;

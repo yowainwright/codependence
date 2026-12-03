@@ -77,7 +77,7 @@ export class PythonProvider implements DependencyProvider {
     const command = isUv ? PYTHON_PACKAGE_MANAGERS.UV : PYTHON_PACKAGE_MANAGERS.PIP;
     try {
       const indexArgs = ["index", "versions", packageName];
-      const args = isUv ? [PYTHON_PACKAGE_MANAGERS.PIP].concat(indexArgs) : indexArgs;
+      const args = isUv ? [PYTHON_PACKAGE_MANAGERS.PIP, ...indexArgs] : indexArgs;
       const { stdout } = await exec(command, args);
       const match = stdout.match(PYTHON_PATTERNS.PIP_VERSIONS);
       if (!match) return "";

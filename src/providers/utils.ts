@@ -13,86 +13,6 @@ import {
 } from "./constants";
 import type { LanguageDetectionResult, PackageManagerManifest } from "./types";
 
-const hasAnyFile = (rootDir: string, files: readonly string[]): boolean =>
-  files.some((file) => existsSync(join(rootDir, file)));
-
-const isKnownNodePackageManager = (managerName: string): boolean =>
-  NODE_PACKAGE_MANAGER_NAMES.some((name) => name === managerName);
-
-const isCondaManifestFile = (manifestName: string): boolean =>
-  CONDA_MANIFEST_FILES.some((name) => name === manifestName);
-
-const hasGithubWorkflow = (rootDir: string): boolean => {
-  const workflowDir = join(rootDir, ".github", "workflows");
-  if (!existsSync(workflowDir)) return false;
-
-  try {
-    return readdirSync(workflowDir).some((file) => {
-      const isYaml = file.endsWith(".yml") || file.endsWith(".yaml");
-      return isYaml;
-    });
-  } catch {
-    return false;
-  }
-};
-
-const hasYamlManifest = (path: string): boolean => {
-  try {
-    return readdirSync(path, { withFileTypes: true }).some((entry) => {
-      const entryPath = join(path, entry.name);
-      if (entry.isDirectory()) return hasYamlManifest(entryPath);
-      return entry.name.endsWith(".yml") || entry.name.endsWith(".yaml");
-    });
-  } catch {
-    return false;
-  }
-};
-
-const hasKubernetesManifests = (rootDir: string): boolean =>
-  ["k8s", "kubernetes", "manifests"].some((directory) => {
-    const path = join(rootDir, directory);
-    if (!existsSync(path)) return false;
-    return hasYamlManifest(path);
-  });
-
-const hasTerraformManifests = (rootDir: string): boolean => {
-  try {
-    return readdirSync(rootDir).some((file) => file.endsWith(".tf"));
-  } catch {
-    return false;
-  }
-};
-
-const cargoManifestFiles = (rootDir: string): string[] => {
-  const hasCargoLock = existsSync(join(rootDir, MANIFEST_FILES.CARGO_LOCK));
-  const manifestFiles = [MANIFEST_FILES.CARGO_TOML];
-  return hasCargoLock ? manifestFiles.concat(MANIFEST_FILES.CARGO_LOCK) : manifestFiles;
-};
-
-const readNodePackageManagerField = (rootDir: string): string | null => {
-  const packageJsonPath = join(rootDir, MANIFEST_FILES.PACKAGE_JSON);
-  if (!existsSync(packageJsonPath)) return null;
-
-  try {
-    const content = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManagerManifest;
-    const packageManager = content.packageManager;
-    const hasInvalidPackageManager =
-      typeof packageManager !== "string" || packageManager.length === 0;
-    if (hasInvalidPackageManager) {
-      return null;
-    }
-
-    const managerName = packageManager.split("@")[0];
-    if (isKnownNodePackageManager(managerName)) {
-      return managerName;
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-};
-
 export const detectNodePackageManager = (rootDir: string): string => {
   const packageManagerField = readNodePackageManagerField(rootDir);
   if (packageManagerField) return packageManagerField;
@@ -113,16 +33,6 @@ export const detectNodePackageManager = (rootDir: string): string => {
   if (hasYarnLock) return NODE_PACKAGE_MANAGERS.YARN;
   if (hasNpmLock) return NODE_PACKAGE_MANAGERS.NPM;
   return NODE_PACKAGE_MANAGERS.NPM;
-};
-
-export const isPoetryPyproject = (filePath: string): boolean => {
-  if (!existsSync(filePath)) return false;
-
-  try {
-    return readFileSync(filePath, "utf8").includes("[tool.poetry");
-  } catch {
-    return false;
-  }
 };
 
 export const detectPythonPackageManagerForManifest = (manifestPath: string): string => {
@@ -163,6 +73,68 @@ export const detectPythonPackageManager = (rootDir: string): string => {
   return PYTHON_PACKAGE_MANAGERS.PIP;
 };
 
+export const isPoetryPyproject = (filePath: string): boolean => {
+  if (!existsSync(filePath)) return false;
+
+  try {
+    return readFileSync(filePath, "utf8").includes("[tool.poetry");
+  } catch {
+    return false;
+  }
+};
+
+export const detectPrimaryLanguage = (rootDir: string): LanguageDetectionResult | null => {
+  const detections = detectLanguage(rootDir);
+  return detections[0] ?? null;
+};
+
+export const detectLanguage = (rootDir: string): LanguageDetectionResult[] =>
+  detectNodeManifests(rootDir).concat(
+    detectGoManifests(rootDir),
+    detectRustManifests(rootDir),
+    detectDockerManifests(rootDir),
+    detectCircleCIManifests(rootDir),
+    detectGithubActionsManifests(rootDir),
+    detectKubernetesManifests(rootDir),
+    detectKustomizeManifests(rootDir),
+    detectHelmManifests(rootDir),
+    detectTerraformManifests(rootDir),
+    detectPythonManifests(rootDir),
+  );
+
+const hasAnyFile = (rootDir: string, files: readonly string[]): boolean =>
+  files.some((file) => existsSync(join(rootDir, file)));
+
+const isCondaManifestFile = (manifestName: string): boolean =>
+  CONDA_MANIFEST_FILES.some((name) => name === manifestName);
+
+const readNodePackageManagerField = (rootDir: string): string | null => {
+  const packageJsonPath = join(rootDir, MANIFEST_FILES.PACKAGE_JSON);
+  if (!existsSync(packageJsonPath)) return null;
+
+  try {
+    const content = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageManagerManifest;
+    const packageManager = content.packageManager;
+    const hasInvalidPackageManager =
+      typeof packageManager !== "string" || packageManager.length === 0;
+    if (hasInvalidPackageManager) {
+      return null;
+    }
+
+    const managerName = packageManager.split("@")[0];
+    if (isKnownNodePackageManager(managerName)) {
+      return managerName;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+};
+
+const isKnownNodePackageManager = (managerName: string): boolean =>
+  NODE_PACKAGE_MANAGER_NAMES.some((name) => name === managerName);
+
 const detectNodeManifests = (rootDir: string): LanguageDetectionResult[] => {
   const hasPackageJson = existsSync(join(rootDir, MANIFEST_FILES.PACKAGE_JSON));
   const nodeDetections: LanguageDetectionResult[] = hasPackageJson
@@ -180,7 +152,8 @@ const detectNodeManifests = (rootDir: string): LanguageDetectionResult[] => {
 const detectGoManifests = (rootDir: string): LanguageDetectionResult[] => {
   const hasGoMod = existsSync(join(rootDir, MANIFEST_FILES.GO_MOD));
   const hasGoSum = existsSync(join(rootDir, MANIFEST_FILES.GO_SUM));
-  const goManifestFiles = [MANIFEST_FILES.GO_MOD].concat(hasGoSum ? [MANIFEST_FILES.GO_SUM] : []);
+  const goLockFiles = hasGoSum ? [MANIFEST_FILES.GO_SUM] : [];
+  const goManifestFiles = [MANIFEST_FILES.GO_MOD, ...goLockFiles];
   const goDetections: LanguageDetectionResult[] = hasGoMod
     ? [
         {
@@ -205,6 +178,12 @@ const detectRustManifests = (rootDir: string): LanguageDetectionResult[] => {
       ]
     : [];
   return rustDetections;
+};
+
+const cargoManifestFiles = (rootDir: string): string[] => {
+  const hasCargoLock = existsSync(join(rootDir, MANIFEST_FILES.CARGO_LOCK));
+  const manifestFiles = [MANIFEST_FILES.CARGO_TOML];
+  return hasCargoLock ? [...manifestFiles, MANIFEST_FILES.CARGO_LOCK] : manifestFiles;
 };
 
 const detectDockerManifests = (rootDir: string): LanguageDetectionResult[] => {
@@ -250,6 +229,20 @@ const detectGithubActionsManifests = (rootDir: string): LanguageDetectionResult[
   return githubActionsDetections;
 };
 
+const hasGithubWorkflow = (rootDir: string): boolean => {
+  const workflowDir = join(rootDir, ".github", "workflows");
+  if (!existsSync(workflowDir)) return false;
+
+  try {
+    return readdirSync(workflowDir).some((file) => {
+      const isYaml = file.endsWith(".yml") || file.endsWith(".yaml");
+      return isYaml;
+    });
+  } catch {
+    return false;
+  }
+};
+
 const detectKubernetesManifests = (rootDir: string): LanguageDetectionResult[] => {
   const kubernetesDetections: LanguageDetectionResult[] = hasKubernetesManifests(rootDir)
     ? [
@@ -261,6 +254,25 @@ const detectKubernetesManifests = (rootDir: string): LanguageDetectionResult[] =
       ]
     : [];
   return kubernetesDetections;
+};
+
+const hasKubernetesManifests = (rootDir: string): boolean =>
+  ["k8s", "kubernetes", "manifests"].some((directory) => {
+    const path = join(rootDir, directory);
+    if (!existsSync(path)) return false;
+    return hasYamlManifest(path);
+  });
+
+const hasYamlManifest = (path: string): boolean => {
+  try {
+    return readdirSync(path, { withFileTypes: true }).some((entry) => {
+      const entryPath = join(path, entry.name);
+      if (entry.isDirectory()) return hasYamlManifest(entryPath);
+      return entry.name.endsWith(".yml") || entry.name.endsWith(".yaml");
+    });
+  } catch {
+    return false;
+  }
 };
 
 const detectKustomizeManifests = (rootDir: string): LanguageDetectionResult[] => {
@@ -306,6 +318,14 @@ const detectTerraformManifests = (rootDir: string): LanguageDetectionResult[] =>
   return terraformDetections;
 };
 
+const hasTerraformManifests = (rootDir: string): boolean => {
+  try {
+    return readdirSync(rootDir).some((file) => file.endsWith(".tf"));
+  } catch {
+    return false;
+  }
+};
+
 const detectPythonManifests = (rootDir: string): LanguageDetectionResult[] => {
   const foundPythonManifests = PYTHON_MANIFEST_FILES.filter((f) => existsSync(join(rootDir, f)));
   const hasPythonManifests = foundPythonManifests.length > 0;
@@ -319,23 +339,4 @@ const detectPythonManifests = (rootDir: string): LanguageDetectionResult[] => {
       ]
     : [];
   return pythonDetections;
-};
-
-export const detectLanguage = (rootDir: string): LanguageDetectionResult[] =>
-  detectNodeManifests(rootDir).concat(
-    detectGoManifests(rootDir),
-    detectRustManifests(rootDir),
-    detectDockerManifests(rootDir),
-    detectCircleCIManifests(rootDir),
-    detectGithubActionsManifests(rootDir),
-    detectKubernetesManifests(rootDir),
-    detectKustomizeManifests(rootDir),
-    detectHelmManifests(rootDir),
-    detectTerraformManifests(rootDir),
-    detectPythonManifests(rootDir),
-  );
-
-export const detectPrimaryLanguage = (rootDir: string): LanguageDetectionResult | null => {
-  const detections = detectLanguage(rootDir);
-  return detections[0] ?? null;
 };
