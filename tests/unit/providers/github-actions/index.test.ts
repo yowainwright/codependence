@@ -9,6 +9,7 @@ import {
   GitHubActionsProvider,
   updateGitHubActionsUsesLine,
 } from "../../../../src/providers/github-actions";
+import { verifiedTrackingRefs } from "../../../../src/providers/github-actions/utils";
 
 const jsonResponse = (value: unknown, status = 200): Response =>
   new Response(JSON.stringify(value), {
@@ -20,6 +21,7 @@ afterEach(() => {
   mock.restoreAll();
   requestDeduplicator.clear();
   versionCache.clear();
+  verifiedTrackingRefs.clear();
 });
 
 // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
@@ -260,6 +262,98 @@ jobs:
     assert.strictEqual(invalidComment, "      - uses: actions/checkout@v5 # pinned");
   });
 
+  test("an explicit SHA preserves an unverified comment", () => {
+    const line = `- uses: owner/audited@${sha1Ref} # audited`;
+    const updated = updateGitHubActionsUsesLine(line, { "owner/audited": latestSha });
+    assert.strictEqual(updated, `- uses: owner/audited@${latestSha} # audited`);
+  });
+
+  const missingCommentRefs = [
+    { status: 404, body: { message: "Not Found" } },
+    { status: 422, body: { message: "No commit found for SHA: pinned" } },
+  ];
+
+  missingCommentRefs.forEach(({ status, body }) => {
+    test(`a missing comment ref (${status}) updates from releases and preserves the note`, async () => {
+      const fetch = (url: string): Promise<Response> => {
+        if (url.endsWith("/commits/pinned")) return Promise.resolve(jsonResponse(body, status));
+        if (url.endsWith("/releases/latest"))
+          return Promise.resolve(jsonResponse({ tag_name: "v2.0.0" }));
+        assert.ok(url.endsWith("/commits/v2.0.0"));
+        return Promise.resolve(jsonResponse({ sha: latestSha }));
+      };
+      const provider = new GitHubActionsProvider({ fetch });
+      const resolve = provider.getLatestVersion.bind(provider);
+      mock.method(GitHubActionsProvider.prototype, "getLatestVersion", resolve);
+      writeFileSync(workflowPath, `steps:\n  - uses: owner/noted@${sha1Ref} # pinned\n`);
+
+      await checkFiles(policy);
+
+      const expected = `steps:\n  - uses: owner/noted@${latestSha} # pinned\n`;
+      assert.strictEqual(readFileSync(workflowPath, "utf8"), expected);
+    });
+  });
+
+  const commentRefFailures = [
+    { status: 401, message: "Bad credentials" },
+    { status: 403, message: "Forbidden" },
+    { status: 422, message: "Validation failed, or the endpoint has been spammed." },
+    { status: 429, message: "Too Many Requests" },
+    { status: 500, message: "Internal Server Error" },
+  ];
+
+  commentRefFailures.forEach(({ status, message }) => {
+    test(`a comment ref failure (${status}) leaves the workflow unchanged`, async () => {
+      const fetch = (url: string): Promise<Response> => {
+        if (url.endsWith("/commits/main"))
+          return Promise.resolve(jsonResponse({ message }, status));
+        if (url.endsWith("/releases/latest"))
+          return Promise.resolve(jsonResponse({ tag_name: "v2.0.0" }));
+        return Promise.resolve(jsonResponse({ sha: latestSha }));
+      };
+      const provider = new GitHubActionsProvider({ fetch });
+      const resolve = provider.getLatestVersion.bind(provider);
+      mock.method(GitHubActionsProvider.prototype, "getLatestVersion", resolve);
+      const content = `steps:\n  - uses: owner/protected@${sha1Ref} # main\n`;
+      writeFileSync(workflowPath, content);
+
+      await assertRejects(
+        checkFiles(policy),
+        `GitHub API request failed for owner/protected: ${status}`,
+      );
+
+      assert.strictEqual(readFileSync(workflowPath, "utf8"), content);
+    });
+  });
+
+  test("a missing direct branch ref does not fall back to releases", async () => {
+    const fetch = (url: string): Promise<Response> => {
+      assert.ok(url.endsWith("/commits/missing"));
+      return Promise.resolve(jsonResponse({ message: "No commit found for SHA: missing" }, 422));
+    };
+    const provider = new GitHubActionsProvider({ fetch });
+
+    await assertRejects(provider.getLatestVersion("owner/action", "missing"), "422");
+  });
+
+  test("a comment ref network failure leaves the workflow unchanged", async () => {
+    const fetch = (url: string): Promise<Response> => {
+      if (url.endsWith("/commits/main")) return Promise.reject(new Error("ENOTFOUND"));
+      if (url.endsWith("/releases/latest"))
+        return Promise.resolve(jsonResponse({ tag_name: "v2.0.0" }));
+      return Promise.resolve(jsonResponse({ sha: latestSha }));
+    };
+    const provider = new GitHubActionsProvider({ fetch });
+    const resolve = provider.getLatestVersion.bind(provider);
+    mock.method(GitHubActionsProvider.prototype, "getLatestVersion", resolve);
+    const content = `steps:\n  - uses: owner/offline@${sha1Ref} # main\n`;
+    writeFileSync(workflowPath, content);
+
+    await assertRejects(checkFiles(policy), "ENOTFOUND");
+
+    assert.strictEqual(readFileSync(workflowPath, "utf8"), content);
+  });
+
   test("should pin a named ref and preserve its tracking label", async () => {
     const fetch = (url: string): Promise<Response> => {
       assert.ok(url.endsWith("/commits/release%2Fnext"));
@@ -278,8 +372,11 @@ jobs:
     assert.strictEqual(readFileSync(workflowPath, "utf8"), expected);
   });
 
-  test("an explicit SHA removes stale tracking labels and preserves trailing notes", async () => {
+  test("an explicit SHA removes verified tracking labels and preserves trailing notes", async () => {
     const action = "owner/pinned";
+    const fetch = (): Promise<Response> => Promise.resolve(jsonResponse({ sha: latestSha }));
+    const provider = new GitHubActionsProvider({ fetch });
+    await provider.getLatestVersion(action, "main");
     const current = `  - uses: ${action}@${sha1Ref}`;
     const pinned = `  - uses: ${action}@${latestSha}`;
     const before = ["steps:", `${current} # main`, `${current} # main # audit`, ""].join("\n");
@@ -293,7 +390,10 @@ jobs:
     assert.strictEqual(manifest.dependencyRefs?.[action]?.[latestSha], latestSha);
   });
 
-  test("a release label replaces the old tracking ref and keeps the workflow note", () => {
+  test("a release label replaces a verified tracking ref and keeps the workflow note", async () => {
+    const fetch = (): Promise<Response> => Promise.resolve(jsonResponse({ sha: latestSha }));
+    const provider = new GitHubActionsProvider({ fetch });
+    await provider.getLatestVersion("owner/release", "main");
     const line = `- uses: owner/release@${sha1Ref} # main # audited`;
     const dependencies = { "owner/release": latestSha };
     const labels = { "owner/release": "v2" };
@@ -496,15 +596,28 @@ jobs:
     const other = "- uses: owner/other@v2\n";
     writeFileSync(workflowPath, "- uses: owner/action@main\n");
     writeFileSync(otherPath, other);
-    const lookup = mock.method(GitHubActionsProvider.prototype, "getLatestVersion", () => latestSha);
+    const lookup = mock.method(
+      GitHubActionsProvider.prototype,
+      "getLatestVersion",
+      () => latestSha,
+    );
     const write = mock.method(GitHubActionsProvider.prototype, "writeManifest");
 
     await checkFiles({
-      ...policy, files: ["ci.yml", "other.yml"], mode: "verbose", codependencies: ["owner/action"],
+      ...policy,
+      files: ["ci.yml", "other.yml"],
+      mode: "verbose",
+      codependencies: ["owner/action"],
     });
 
-    assert.deepStrictEqual(lookup.mock.calls.map((call) => call.arguments), [["owner/action", "main"]]);
-    assert.deepStrictEqual(write.mock.calls.map((call) => call.arguments[0]), [workflowPath]);
+    assert.deepStrictEqual(
+      lookup.mock.calls.map((call) => call.arguments),
+      [["owner/action", "main"]],
+    );
+    assert.deepStrictEqual(
+      write.mock.calls.map((call) => call.arguments[0]),
+      [workflowPath],
+    );
     assert.strictEqual(readFileSync(otherPath, "utf8"), other);
   });
 });

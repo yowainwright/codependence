@@ -47,7 +47,7 @@ npx codependence --update
 npx codependence
 ```
 
-The second check exits with status `0`. Codependence updates lodash and fills in the empty dependency sections.
+The second check exits with status `0`. Codependence updates lodash and updates the necessary sections of dependency management and workspace files.
 
 <CodeDemo label="Inspect the package.json update" steps={[
   { line: 5, label: "Lodash version", note: "The manifest now declares the exact version required by the policy." },
@@ -59,10 +59,7 @@ The second check exits with status `0`. Codependence updates lodash and fills in
 -  "dependencies": { "lodash": "4.17.20" }
 +  "dependencies": {
 +    "lodash": "4.17.21"
-+  },
-+  "devDependencies": {},
-+  "peerDependencies": {},
-+  "optionalDependencies": {}
++  }
 ```
 
 </CodeDemo>

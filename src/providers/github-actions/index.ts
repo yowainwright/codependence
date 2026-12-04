@@ -14,6 +14,8 @@ import {
   defaultFetch,
   actionRepository,
   rememberVersionLabel,
+  verifiedTrackingRefs,
+  isMissingRefError,
   latestStableTag,
   apiHeaders,
   assertApiResponse,
@@ -45,9 +47,15 @@ export class GitHubActionsProvider implements DependencyProvider {
     this.headers = apiHeaders(token);
   }
 
-  async getLatestVersion(packageName: string, currentVersion?: string): Promise<string> {
+  async getLatestVersion(
+    packageName: string,
+    currentVersion?: string,
+    sourceVersion?: string,
+  ): Promise<string> {
     const hasNamedRef = currentVersion && isNamedRef(currentVersion);
     if (hasNamedRef) {
+      const isCommentRef = sourceVersion && isShaPinnedRef(sourceVersion);
+      if (isCommentRef) return this.resolveCommentRef(packageName, currentVersion);
       return this.resolveVersionSpec(packageName, currentVersion);
     }
 
@@ -56,14 +64,29 @@ export class GitHubActionsProvider implements DependencyProvider {
     return this.resolveVersionSpec(packageName, version);
   }
 
+  private async resolveCommentRef(packageName: string, ref: string): Promise<string> {
+    try {
+      return await this.resolveVersionSpec(packageName, ref);
+    } catch (error) {
+      const isMissingRef = await isMissingRefError(error, ref);
+      if (!isMissingRef) throw error;
+      return this.getLatestVersion(packageName);
+    }
+  }
+
   async resolveVersionSpec(packageName: string, version: string): Promise<string> {
     if (isShaPinnedRef(version)) return version;
 
     const repository = actionRepository(packageName);
+    const trackingKey = `${packageName}@${version}`;
+    verifiedTrackingRefs.delete(trackingKey);
     const sha = await this.getCommitSha(repository, version);
     const isVersionLabel = !isNamedRef(version);
     if (isVersionLabel) rememberVersionLabel(packageName, sha, version);
-    else this.branchTargets.set(`${packageName}@${version}`, sha);
+    else {
+      this.branchTargets.set(trackingKey, sha);
+      verifiedTrackingRefs.add(trackingKey);
+    }
     return sha;
   }
 

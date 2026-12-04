@@ -26,6 +26,7 @@ export const capabilities = {
 } as const;
 
 const resolvedVersionLabels = new Map<string, string>();
+export const verifiedTrackingRefs = new Set<string>();
 
 export const defaultFetch: GitHubFetch = globalThis.fetch.bind(globalThis);
 
@@ -83,7 +84,19 @@ export const assertApiResponse = (response: Response, repository: string): void 
   const status = response.statusText
     ? `${response.status} ${response.statusText}`
     : response.status.toString();
-  throw new Error(`GitHub API request failed for ${repository}: ${status}`);
+  throw new Error(`GitHub API request failed for ${repository}: ${status}`, { cause: response });
+};
+
+export const isMissingRefError = async (error: unknown, ref: string): Promise<boolean> => {
+  if (!(error instanceof Error)) return false;
+  const response = error.cause;
+  if (!(response instanceof Response)) return false;
+  if (response.status === 404) return true;
+  if (response.status !== 422) return false;
+
+  const body = await response.json().catch(() => null);
+  const isMissingCommit = body?.message === `No commit found for SHA: ${ref}`;
+  return isMissingCommit;
 };
 
 export const readReleaseTag = async (response: Response): Promise<string | null> => {
@@ -204,8 +217,10 @@ export const updateGitHubActionsUsesLine = (
   const ref = trackingRefForLine(currentVersion, suffix);
   const targetLabel = targetLabelFor(versionLabels, { name, version, ref }, dependencies[name]);
   const releaseLabel = resolvedVersionLabels.get(versionLabelKey(name, version));
-  const label = (resolvedVersion && ref) || targetLabel || releaseLabel;
-  const staleTrackingLabel = isCurrentSha && ref && ref !== label;
+  const hasVerifiedRef = ref && verifiedTrackingRefs.has(`${name}@${ref}`);
+  const trackingLabel = resolvedVersion && hasVerifiedRef ? ref : undefined;
+  const label = trackingLabel || targetLabel || releaseLabel;
+  const staleTrackingLabel = isCurrentSha && hasVerifiedRef && ref !== label;
   const updatedSuffix = staleTrackingLabel
     ? explicitPinComment(suffix, label)
     : updateVersionComment(suffix, label);
