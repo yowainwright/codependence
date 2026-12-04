@@ -1145,7 +1145,10 @@ const resolveProviderVersions = async (
   const versions = await Object.entries(currentRefs).reduce<Promise<Map<string, string>>>(
     async (pending, [currentVersion, ref]) => {
       const resolved = await pending;
-      const latestVersion = await provider.getLatestVersion(packageName, ref);
+      const latestVersion =
+        ref === currentVersion
+          ? await provider.getLatestVersion(packageName, ref)
+          : await provider.getLatestVersion(packageName, ref, currentVersion);
       resolved.set(currentVersion, latestVersion);
       return resolved;
     },
@@ -1607,7 +1610,9 @@ const applyManifestUpdates = async (
 
   const updatedManifest = constructJson(loadedManifest.manifest, depsToUpdate, isDebugging);
   const updatedNames = new Set(depsToUpdate.depList.map(({ name }) => name));
-  const recorded = Object.entries<readonly string[]>(loadedManifest.manifest.dependencyVersions ?? {});
+  const recorded = Object.entries<readonly string[]>(
+    loadedManifest.manifest.dependencyVersions ?? {},
+  );
   const held = recorded.filter(([name]) => !updatedNames.has(name));
   if (held.length) {
     const unchanged = held.map(([name, versions]) => [name, unchangedVersionResolutions(versions)]);

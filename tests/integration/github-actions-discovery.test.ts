@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { promisify } from "node:util";
 import {
   assertUnchanged,
   createProject,
@@ -22,6 +26,7 @@ after(() => rmSync(workspace, { recursive: true, force: true }));
 
 const currentSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const latestSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const executeCli = promisify(execFile);
 const workflowPath = ".github/workflows/ci.yml";
 const workflow = `# keep this comment\nname: ci\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@${currentSha}\n`;
 const updatedWorkflow = `# keep this comment\nname: ci\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@${latestSha}\n`;
@@ -165,4 +170,50 @@ test("installed CLI discovers a precise GitHub Actions policy without a root pac
     [workflowPath]: workflow,
     "app/package.json": manifest,
   });
+});
+
+const serveGitHubApi = (request: IncomingMessage, response: ServerResponse): void => {
+  response.setHeader("Content-Type", "application/json");
+  if (request.url?.endsWith("/commits/pinned")) {
+    response.statusCode = 422;
+    response.end('{"message":"No commit found for SHA: pinned"}');
+    return;
+  }
+  if (request.url?.endsWith("/releases/latest")) {
+    response.end('{"tag_name":"v2.0.0"}');
+    return;
+  }
+  assert.ok(request.url?.endsWith("/commits/v2.0.0"));
+  const body = JSON.stringify({ sha: latestSha });
+  response.end(body);
+};
+
+test("installed CLI preserves an ordinary SHA comment when falling back to releases", async () => {
+  const target = { manager: "github-actions", files: [workflowPath], mode: "precise" };
+  const policy = JSON.stringify({ targets: [target] });
+  const content = `steps:\n  - uses: owner/action@${currentSha} # pinned\n`;
+  const files = { ".codependencerc": policy, [workflowPath]: content };
+  const root = createProject(workspace, files);
+  const server = createServer(serveGitHubApi);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const apiUrl = `http://127.0.0.1:${address.port}`;
+    const env = { ...process.env, NODE_OPTIONS: "", GITHUB_API_URL: apiUrl };
+    await executeCli(
+      join(binDirectory, "codependence"),
+      ["--update", "--target", "github-actions"],
+      {
+        cwd: root,
+        env,
+        timeout: 10_000,
+      },
+    );
+    const expected = `steps:\n  - uses: owner/action@${latestSha} # pinned\n`;
+    assertUnchanged(root, { ...files, [workflowPath]: expected, "app/package.json": manifest });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
