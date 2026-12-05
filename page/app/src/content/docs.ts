@@ -3,7 +3,7 @@ import type { DocMeta } from "@/types";
 const INTRODUCTION_DESCRIPTION =
   "Codependence updates your project's dependencies. Apply updates locally or use the GitHub Action to open a pull request on a schedule.";
 const SUPPORTED_LANGUAGES_DESCRIPTION =
-  "Find your dependency manager and try an update with Python, Go, or Rust.";
+  "Find supported package managers, manifest files, and update examples.";
 const WHY_USE_DESCRIPTION = "Choose which dependencies to update and review the changes locally or in a pull request.";
 const WHY_NOT_USE_DESCRIPTION =
   "Reasons why Codependence might not be the right choice for your project.";
@@ -22,7 +22,7 @@ export const DOCS: DocMeta[] = [
   {
     slug: "node",
     title: "Node",
-    description: "Check a manifest from Node, inspect proposed edits, and apply a dependency policy.",
+    description: "Check a manifest from Node, inspect proposed edits, and update dependencies.",
   },
   {
     slug: "github-action",
@@ -36,7 +36,7 @@ export const DOCS: DocMeta[] = [
   },
   {
     slug: "supported-languages",
-    title: "Supported languages",
+    title: "Package managers and files",
     description: SUPPORTED_LANGUAGES_DESCRIPTION,
   },
   {
