@@ -50,7 +50,7 @@ npx codependence
 The second check exits with status `0`. Codependence updates lodash and updates the necessary sections of dependency management and workspace files.
 
 <CodeDemo label="Inspect the package.json update" steps={[
-  { line: 5, label: "Lodash version", note: "The manifest now declares the exact version required by the policy." },
+  { line: 5, label: "Lodash version", note: "The manifest now declares the version required by the configuration." },
 ]}>
 
 ```diff title="package.json"
@@ -74,7 +74,7 @@ FROM alpine:${ALPINE_VERSION}
 RUN cat /etc/alpine-release
 ```
 
-Save this policy alongside it. The `docker` manager checks the base image declaration. You can run the example without building an image.
+Save this configuration alongside it. The `docker` manager checks the base image declaration. You can run the example without building an image.
 
 ```json title=".codependencerc"
 {

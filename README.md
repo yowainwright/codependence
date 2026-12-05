@@ -5,9 +5,9 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/yowainwright/codependence/badge)](https://scorecard.dev/viewer/?uri=github.com/yowainwright/codependence)
 [![codecov](https://codecov.io/gh/yowainwright/codependence/branch/main/graph/badge.svg)](https://codecov.io/gh/yowainwright/codependence)
 
-**One configuration for every dependency manager.**
+**One configuration for every package manager.**
 
-**Codependence** checks and updates dependency versions using [one-to-many](https://en.wikipedia.org/wiki/One-to-many_%28data_model%29) project policies with support for Node, Python, Go, Rust, Docker, GitHub Actions, and Helm.
+**Codependence** checks and updates dependencies across package managers for Node, Python, Go, and Rust. It also supports Docker, GitHub Actions, and Helm.
 
 This means you control how you update and why you update dependenceis. Versus other tools, Codependence caters to a project's context vs a dependency's context. 
 
@@ -17,9 +17,9 @@ Install the CLI with [npm or Homebrew](#install).
 
 ## Main use case
 
-**Pin what matters and update the rest**
+**Keep selected packages unchanged and update the rest**
 
-Suppose a project must stay on React `^19.0.0`, but its other dependencies should keep moving. Add that policy to `.codependencerc`:
+Suppose a project must stay on React `^19.0.0`, but its other dependencies should keep moving. Configure its package manager in `.codependencerc`:
 
 ```diff
 {
@@ -28,11 +28,13 @@ Suppose a project must stay on React `^19.0.0`, but its other dependencies shoul
       "path": "package.json",
       "manager": "pnpm",
 +      "mode": "precise",
-+      "codependencies": [{ "react": "^19.0.0" }]
++      "codependencies": ["react"]
     }
   }
 }
 ```
+
+Here, `mode: "precise"` checks the other packages and leaves React's declaration unchanged. React stays written as `^19.0.0` in `package.json`; that is still a version range, not an exact installed version.
 
 After adding `"update": "codependence --update"` to `package.json` as shown in
 [Configuration](#configuration), run:
@@ -51,7 +53,7 @@ React stays pinned while lodash updates:
  }
 ```
 
-The policy runs the same thing everywhere!—Locally in scripts or in CI; it's the same and you own it.
+The same package manager configuration runs locally in scripts or in CI.
 See more [recipes below](#recipes)!
 
 ---
@@ -111,14 +113,14 @@ That's it!
 ### What `init` does
 
 1. Finds package manifests.
-2. Prompts you to seemlessly setup dependency policy and enforcement.
+2. Prompts you to configure package managers and choose where to run updates.
 3. Creates or updates the configuration.
 
 > [!NOTE]
 > Use `init config [directory]` for configuration only and `init actions` to generate GitHub Actions workflows.
 >
-> For a JavaScript project, you can use a `codependence` dependency policy object in `package.json`.
-> For larger or mixed-language projects, you can create Codependence config files for your project's dependency needs:
+> `init` updates existing configuration. For a new setup with only a root `package.json`, it writes a `codependence` object there.
+> Other setups get `.codependencerc`. If `package.json` is present, `init` adds a path to that file:
 
 ```diff
 {
@@ -136,7 +138,7 @@ Each entry in `config` represents one manifest and requires `path` and `manager`
 
 ## Seemless Maintenance
 
-Once you're dependency policy is as you desire, all that's left is maintenance. AKA
+Once your package managers are configured, all that's left is maintenance. AKA
 
 ```sh
 npm run update
@@ -148,11 +150,19 @@ That's it but readme below for how you can be more nuanced about maintenance bel
 
 ## CLI
 
-Codependence, although it can be used with Node.js, or only ci, is a CLI-first policy tool.
+Codependence, although it can be used with Node.js, or only ci, is a CLI-first tool for package managers.
 
 The direct commands below assume the global npm or Homebrew install shown above.
 
 > Run `codependence --help` for every option.
+
+### Exit status
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Check passed or update completed. |
+| `1` | A check or dry run found updates. |
+| `2` | Configuration or execution error. |
 
 <!-- CLI command and options from src/cli/constants.ts -->
 
@@ -177,10 +187,18 @@ This also hopefully feels pretty simple and understantable.
 Configuration can live in `package.json` or a referenced `.codependencerc`.
 Use CLI flags for execution choices such as checking, updating, and output formatting.
 
-### From policy to result
+| Option | What it selects |
+| --- | --- |
+| `--config <file>` | Read this configuration file. |
+| `--searchPath <directory>` | Start looking here for configuration. |
+| `--rootDir <directory>` | Resolve manifest file patterns from here. |
 
-The config defines the manifest and dependency policy. The CLI decides whether to
-check, preview, or write the result.
+From the repository root, `--searchPath packages/web` looks in that directory and its parents for configuration. The loaded configuration decides which manifests are checked. Paths in named `config` entries are relative to the configuration file.
+
+### From package managers to updates
+
+The config identifies each package manager, its manifest, and which packages to update.
+The CLI decides whether to check, preview, or write the result.
 
 `.codependencerc`:
 
@@ -196,7 +214,7 @@ check, preview, or write the result.
 }
 ```
 
-Check the policy and save a machine-readable report. The manifest is unchanged:
+Check dependencies and save a machine-readable report. The manifest is unchanged:
 
 ```sh
 codependence --format json --outputFile dependency-report.json
@@ -226,9 +244,9 @@ The report describes the result and exit status:
 }
 ```
 
-The actual report also includes a runtime-dependent `duration` value.
+The actual report also includes a runtime-dependent `duration` value. `isPinned` means the package is listed in `codependencies`; `mode` determines whether it can be updated.
 
-Apply the same policy with `--update`:
+Apply these updates with `--update`:
 
 ```sh
 codependence --update
@@ -254,7 +272,7 @@ codependence --update --dryRun
 }
 ```
 
-The same policy can run in GitHub Actions. The workflow reads `.codependencerc`
+The same package manager configuration can run in GitHub Actions. The workflow reads `.codependencerc`
 and turns the update result into a pull request:
 
 ```yaml
@@ -288,7 +306,7 @@ jobs:
 <!-- manifest config shape from src/types.ts and src/config/index.ts -->
 
 Each key identifies one manifest. Every entry requires a direct `path` and a
-`manager`; `name` is optional. Policy fields apply only to that manifest.
+`manager`; `name` is optional. These settings apply only to that manifest.
 
 ```diff
 {
@@ -315,7 +333,11 @@ Each key identifies one manifest. Every entry requires a direct `path` and a
 > Type: **`Array<string | Record<string, string>>`**
 > Default: `undefined`
 
-Defines the packages controlled by policy. String entries name a package; object entries name a package with an exact version or range. In `verbose` mode, listed packages are checked or updated. In `precise` mode, listed packages are held back while the rest can update.
+Lists packages for the selected package manager. In `verbose` mode, only listed packages are checked and can be updated. In `precise` mode, listed declarations stay unchanged and the other packages are checked and can be updated.
+
+A name such as `"react"` selects a package. In `verbose` mode, an object such as `{ "lodash": "4.17.21" }` chooses the target version. For Node manifests, a numeric target preserves an existing range prefix, so `^4.17.20` becomes `^4.17.21`. An explicit range such as `{ "react": "^19.0.0" }` is used as written.
+
+To leave a package unchanged, list its name with `mode: "precise"`. A version range is not an exact installed version. The package manager's lockfile records the resolved versions.
 
 ```diff
 {
@@ -350,7 +372,7 @@ Pin listed packages and update the rest:
 ```diff
 {
 +  "mode": "precise",
-+  "codependencies": [{ "react": "^19.0.0" }],
++  "codependencies": ["react"],
 +  "update": true
 }
 ```
@@ -374,7 +396,7 @@ codependence --mode precise --codependencies react --update
 
 #### Manifest fields
 
-Define the manifest file, dependency manager, and optional `name`.
+Define the manifest file, package manager, and optional `name`.
 
 ```diff
 {
@@ -409,12 +431,18 @@ Run the same behavior from the CLI:
 codependence --update
 ```
 
-With `mode: "precise"`, listed packages stay pinned and unlisted packages can update.
+For Node projects, `--update` edits `package.json`. Run your package manager afterward to install dependencies and refresh the lockfile. For pnpm:
+
+```sh
+pnpm install
+```
+
+With `mode: "precise"`, listed declarations stay unchanged and other packages can update.
 
 ```diff
 {
 +  "mode": "precise",
-+  "codependencies": [{ "react": "^19.0.0" }],
++  "codependencies": ["react"],
 +  "update": true
 }
 ```
@@ -536,7 +564,7 @@ codependence --yarnConfig
 > Type: **`boolean`**
 > Default: `undefined`
 
-Treats listed `codependencies` as pins. When `true`, Codependence holds those packages back and updates everything else. This is equivalent to `mode: "precise"`.
+Compatibility form of `mode: "precise"`. Listed declarations stay unchanged; other packages are checked and can be updated.
 
 ```diff
 {
@@ -596,7 +624,7 @@ With `level: "minor"`, a minor update can apply:
  }
 ```
 
-A major update is skipped by the same policy:
+This update level skips major updates:
 
 ```diff
  "dependencies": {
@@ -614,7 +642,14 @@ A major update is skipped by the same policy:
 > Type: **`"verbose" | "precise"`**
 > Default: inferred from `codependencies` and `permissive`
 
-Controls how `codependencies` is interpreted. `verbose` means "only work on the listed packages." `precise` means "hold back the listed packages and work on everything else."
+Controls which packages are checked and, with `--update`, updated.
+
+| Mode | Packages checked and eligible for updates |
+| --- | --- |
+| `verbose` | Only packages listed in `codependencies` |
+| `precise` | Other packages; listed declarations stay unchanged |
+
+`--mode verbose` selects packages. The separate `--verbose` flag adds logging without changing the selection. `--permissive` is the compatibility spelling of `--mode precise`.
 
 ```diff
 {
@@ -644,7 +679,7 @@ codependence --mode verbose --codependencies lodash --update
  }
 ```
 
-Use `precise` to pin the listed package and update the rest:
+Use `precise` to leave the listed declaration unchanged and update the rest:
 
 ```diff
 {
@@ -884,7 +919,7 @@ Output written to dependency-report.json
 
 ### GitHub Actions
 
-The GitHub Action runs the same policy as the CLI from a workflow.
+The GitHub Action runs the same package manager configuration as the CLI from a workflow.
 
 #### `init actions [managers...]`
 
@@ -904,7 +939,7 @@ The command creates stable workflow files for Node, Python, Go, Rust, Docker, an
 > Type: **`GitHub Action`**
 > Default: check mode
 
-Runs the configured policy without repeating it in workflow YAML.
+Uses the configured package managers without repeating their settings in workflow YAML.
 
 ```yaml
 - uses: actions/checkout@v4
@@ -962,7 +997,7 @@ Invalid or missing versions fail before dependency checks run.
 > Type: **`Partial<Options>`**
 > Default: CLI defaults
 
-The action forwards policy inputs to the CLI, including `codependencies`, `config`, `files`, `update`, `dryRun`, `permissive`, `mode`, `level`, `language`, `rootDir`, `ignore`, `silent`, `debug`, `yarnConfig`, `noCache`, `format`, `outputFile`, and `lockfile`.
+The action forwards configuration inputs to the CLI, including `codependencies`, `config`, `files`, `update`, `dryRun`, `permissive`, `mode`, `level`, `language`, `rootDir`, `ignore`, `silent`, `debug`, `yarnConfig`, `noCache`, `format`, `outputFile`, and `lockfile`.
 
 ```diff
  - uses: yowainwright/codependence@v1
@@ -1082,13 +1117,13 @@ steps.deps.outputs.outdated: "true"
 steps.deps.outputs.pull-request-url: "https://github.com/org/repo/pull/123"
 ```
 
-See the [GitHub Action guide](.github/ACTION.md) for lockfile policy and PAT permissions.
+See the [GitHub Action guide](.github/ACTION.md) for lockfile requirements and PAT permissions.
 
 ---
 
 ## JavaScript server-side API
 
-The Node API runs the same dependency policy from JavaScript or TypeScript.
+The Node API checks and updates dependencies for the same package managers from JavaScript or TypeScript.
 
 #### `checkFiles(options?: CheckFiles)`
 
@@ -1126,7 +1161,7 @@ When diffs are collected, the call returns `VersionDiff[]`.
 > Type: **`typeof checkFiles`**
 > Default: `{}`
 
-Alias for `checkFiles`. Use it when the call is intended to run a full Codependence policy rather than only inspect files.
+Alias for `checkFiles`. Use it to check or update dependencies across configured package managers.
 
 ```diff
  import { codependence } from "codependence";
@@ -1213,10 +1248,10 @@ Read below to see different ways Codependence might help you!
 
 ### Check deps _without_ a config
 
-Use CLI policy flags for a temporary check:
+Pass package names to `--codependencies` for a temporary check. Put target versions or ranges in `.codependencerc`:
 
 ```sh
-codependence --codependencies 'lodash' '{ "fs-extra": "10.0.1" }'
+codependence --codependencies lodash fs-extra
 ```
 
 ### Match packages by name
@@ -1227,17 +1262,17 @@ Use `*` at the end of a package name to match a group:
 codependence --codependencies '@foo/*' --update
 ```
 
-### Pin selected packages and update the rest
+### Keep selected packages unchanged and update the rest
 
-List the packages that should stay pinned
+List the packages whose manifest declarations should stay unchanged
 
 ```sh
-codependence --permissive --codependencies 'react' 'lodash' --update
+codependence --mode precise --codependencies react lodash --update
 ```
 
 ### Configure multiple manifests
 
-You can configure multiple project manifests via a single or multiple codependence policy files.
+You can configure multiple project manifests with one or more Codependence configuration files.
 
 1. Use a skey for each manifest.
 2. `name` can distinguish manifests in the same directory.
@@ -1263,46 +1298,40 @@ You can configure multiple project manifests via a single or multiple codependen
 
 ---
 
-## Multi-language, multi-package manager support (experimental)
+## Package managers and supported files
 
-Declare each ecosystem through a manifest entry in `.codependencerc`. The
-`--language` flag remains available for one-off runs:
+Use the `manager` value for each entry in `.codependencerc`. Package managers update package manifests; the other supported tools update version references in their own files.
 
-```sh
-codependence --language python
-```
+### Package managers
 
-The supported ecosystems are `nodejs`, `python`, `go`, `rust`, `circleci`,
-`docker`, `github-actions`, `helm`, `kubernetes`, `kustomize`, and `terraform`.
-Use independent config targets for mixed ecosystems.
+| Project | `manager` values | Manifest files | Status |
+| --- | --- | --- | --- |
+| Node.js | [npm](https://www.npmjs.com/), [pnpm](https://pnpm.io/), [yarn](https://yarnpkg.com/), [bun](https://bun.sh/) | `package.json` | Supported |
+| Python | [pip](https://pip.pypa.io/), [Pipenv](https://pipenv.pypa.io/) (`pipenv`), [Poetry](https://python-poetry.org/) (`poetry`), [uv](https://docs.astral.sh/uv/), [Conda](https://conda.org/) (`conda`) | `requirements.txt`, `Pipfile`, `pyproject.toml`, `environment.yml` | Experimental |
+| [Go](https://go.dev/) | `go` | `go.mod` | Experimental |
+| [Rust (Cargo)](https://doc.rust-lang.org/cargo/) | `rust` | `Cargo.toml` | Experimental |
 
-### Supported managers
+Python requirements updates preserve comments, markers, hashes, and include directives. Unversioned and URL-based requirements are left unchanged. After updating manifests, regenerate ecosystem lockfiles with their native package managers.
 
-#### Languages
+### Other supported files
 
-> ##### Language manifest updates
->
-> - Non-Node providers remain experimental, but all managers can share one `config` dictionary.
-> - Python requirements updates preserve comments, markers, hashes, and include directives.
-> - Unversioned and URL-based requirements are left unchanged. After updating manifests, regenerate and commit ecosystem lockfiles with their native package managers.
+| Tool or file | `manager` value | What Codependence updates | Status |
+| --- | --- | --- | --- |
+| [Docker](https://www.docker.com/) | `docker` | Base image references in `Dockerfile` | Experimental |
+| [GitHub Actions](https://github.com/features/actions) | `github-actions` | Action references in workflow YAML | Experimental |
+| CircleCI | `circleci` | Orb versions and executor images in `.circleci/config.yml` or `.circleci/config.yaml` | Experimental |
+| [Helm](https://helm.sh/) | `helm` | Chart dependencies in `Chart.yaml` and images in values files | Experimental |
+| Kubernetes | `kubernetes` | Container image references in manifest YAML | Experimental |
+| Kustomize | `kustomize` | Image versions in `kustomization.yaml` or `kustomization.yml` | Experimental |
+| Terraform | `terraform` | Provider and module versions in `.tf` files | Experimental |
 
-| Language   | Package managers                                                                                                                                                                                                  | Status       | Manifest files                                                     |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------ |
-| JavaScript | <ul><li>[bun](https://bun.sh/)</li><li>[npm](https://www.npmjs.com/)</li><li>[pnpm](https://pnpm.io/)</li><li>[yarn](https://yarnpkg.com/)</li></ul>                                                              | Supported    | `package.json`                                                     |
-| Python     | <ul><li>[conda](https://conda.org/)</li><li>[pip](https://pip.pypa.io/)</li><li>[pipenv](https://pipenv.pypa.io/)</li><li>[poetry](https://python-poetry.org/)</li><li>[uv](https://docs.astral.sh/uv/)</li></ul> | Experimental | `requirements.txt`, `pyproject.toml`, `Pipfile`, `environment.yml` |
-| Go         | [golang](https://go.dev/)                                                                                                                                                                                         | Experimental | `go.mod`                                                           |
-| Rust       | [cargo](https://doc.rust-lang.org/cargo/)                                                                                                                                                                         | Experimental | `Cargo.toml`                                                       |
+CircleCI, Helm, Kubernetes, Kustomize, and Terraform require explicit version objects in `verbose` mode. They do not resolve latest versions or support precise mode. CLI onboarding detects these files and fills in their current versions. Compose is not supported.
 
-#### Operations
+Execution options such as `update`, `dryRun`, `format`, and `noCache` stay at the root. Use `--target pnpm` or `--target go` to select entries for those managers. For a one-off run, `--language python` selects a language without changing the configuration.
 
-| Containers                                                        | CI                                                                                                                             | Infrastructure                                                            |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| [docker](https://www.docker.com/)<br>Experimental<br>`Dockerfile` | [github-actions](https://github.com/features/actions)<br>Experimental<br>`.github/workflows/*.yml`, `.github/workflows/*.yaml` | [helm](https://helm.sh/)<br>Experimental<br>`Chart.yaml`, `**/Chart.yaml` |
+### Docker updates
 
-> [!NOTE]
-> Docker support is experimental.
-
-The Docker provider supports explicit pins, latest tag resolution, and
+For Docker, Codependence supports explicit pins, latest tag resolution, and
 `mode: "precise"` for Docker Hub and GHCR images.
 
 Tag resolution:
@@ -1318,10 +1347,9 @@ For authenticated registry access, set `DOCKERHUB_USERNAME` and
 Both GHCR values are required. Docker Hub PATs should be read-only; private
 GHCR packages require `read:packages` access.
 
-> [!NOTE]
-> GitHub Actions support is experimental.
+### GitHub Actions updates
 
-The GitHub Actions provider supports explicit pins, latest release resolution,
+For GitHub Actions, Codependence supports explicit pins, latest release resolution,
 and `mode: "precise"`.
 
 - Latest versions resolve to immutable commit SHAs, and existing version comments are refreshed with the release tag.
@@ -1331,42 +1359,19 @@ and `mode: "precise"`.
 - Authenticated lookups use `GITHUB_TOKEN` or `GH_TOKEN` when available.
 - For private GHCR packages, the action falls back to its workflow token and retries anonymously when GHCR rejects that token for a public package.
 
-> [!NOTE]
-> Helm support is experimental.
+### Helm updates
 
-The Helm provider checks `Chart.yaml` dependency entries and updates explicit
+For Helm, Codependence checks `Chart.yaml` dependency entries and updates explicit
 object pins in `mode: "verbose"`. It ignores `appVersion`, local `file://`
 dependencies, templates, digest refs, and dependencies without a version.
 
-> [!NOTE]
-> Execution options such as `update`, `dryRun`, `format`, and `noCache` stay at the root.
->
-> Use `--target pnpm` or `--target go` to run only entries for those managers.
+### Planned support
 
-CircleCI, Helm, Kubernetes, Kustomize, and Terraform support explicit object pins in verbose mode. They do not resolve latest versions or support precise mode. CLI onboarding detects these manifests and generates explicit pins from their current versions.
-
-The app uses the same manifest parsers and workflow renderer as the CLI. Non-Node providers remain experimental. Compose is not supported.
-
-<!-- provider capabilities from src/providers/*/utils.ts -->
-
----
-
-## Policy Surface
-
-Codependence currently focuses on package manifests and dependency sections.
-The same policy model can expand to other version surfaces over time.
-
-| Surface                                    | Status       | Purpose                                                                    |
-| ------------------------------------------ | ------------ | -------------------------------------------------------------------------- |
-| `package.json` dependencies                | Supported    | Enforce dependency policy in Node.js projects and monorepos                |
-| Python, Go, and Rust manifests             | Experimental | Apply the same check/update workflow outside Node.js                       |
-| Dockerfiles                                | Experimental | Check base image versions                                                  |
-| GitHub Actions workflows                   | Experimental | Check action refs in workflow YAML                                         |
-| Helm charts                                | Experimental | Check chart dependency versions in `Chart.yaml`                            |
-| CircleCI, Kubernetes, Kustomize, Terraform | Experimental | Check explicit orb, image, provider, and module pins                       |
-| Local repository scans                     | Roadmap      | Report drift across a directory of projects, such as `~/code`              |
-| Toolchain files                            | Roadmap      | Keep `.nvmrc`, `.node-version`, `.tool-versions`, and `.mise.toml` aligned |
-| Compose and other CI YAML                  | Roadmap      | Check service images, actions, and runtime versions in pipeline files      |
+| Planned addition | Purpose |
+| --- | --- |
+| Local repository scans | Report drift across a directory of projects, such as `~/code` |
+| Toolchain files | Keep `.nvmrc`, `.node-version`, `.tool-versions`, and `.mise.toml` aligned |
+| Compose and other CI YAML | Check service images and runtime versions in pipeline files |
 
 ---
 
@@ -1374,42 +1379,42 @@ The same policy model can expand to other version surfaces over time.
 >
 > ### Codependencies are project dependencies that must stay current or match a specified version.
 >
-> When a manifest cannot use `latest` directly, Codependence writes the resolved version required by its policy. Exact versions and supported ranges remain explicit in `.codependencerc`.
+> When a manifest cannot use `latest` directly, Codependence writes the resolved dependency version. Exact versions and supported ranges remain explicit in `.codependencerc`.
 
 ---
 
 ## Why use Codependence?
 
-**Codependence** is focused on one job: enforcing dependency version policy where your code actually runs.
+**Codependence** is focused on one job: checking and updating dependencies across package managers.
 
 #### Traditional dependency PRs vs. Codependence
 
 Traditional providers optimize for immediate update discovery. Codependence
-optimizes for one intentional policy check.
+checks configured package managers in one run.
 
 | Traditional providers                     | Codependence                                 |
 | ----------------------------------------- | -------------------------------------------- |
 | Open PRs as dependency versions appear    | Runs when the team chooses                   |
-| Create a stream of provider-specific work | Reads one policy across supported manifests  |
-| Leave triage cadence to engineers         | Produces one reviewable policy-driven change |
+| Create a stream of provider-specific work | Uses one configuration across package managers  |
+| Leave triage cadence to engineers         | Batches dependency updates for review |
 
 Codependence flow:
 
 ```mermaid
 flowchart LR
-  Policy[Policy] --> Manifests[Manifests]
+  Managers[Package managers] --> Manifests[Manifests]
   Manifests --> Check[Check drift]
   Check --> Diff[One batched diff]
 ```
 
 1. Read `.codependencerc` and target manifests.
-2. Resolve only the versions allowed by policy.
+2. Resolve versions for the selected packages.
 3. Fail CI on drift or write one batched update diff.
 
-- It gives teams a small, explicit policy for versions that must stay current or pinned.
+- It lets teams choose which packages stay current or pinned.
 - It can fail CI when dependency versions drift.
 - It can update only listed packages, or update everything except listed packages.
-- It manages multiple dependency managers and monorepo scopes from one `.codependencerc`.
+- It manages multiple package managers and monorepo scopes from one `.codependencerc`.
 - It runs locally, from npm scripts, in GitHub Actions, or in other CI providers.
 - It exposes a Node API for custom workflows and internal tooling.
 
@@ -1422,7 +1427,7 @@ flowchart LR
 - You only need hosted dependency PRs and are happy with Dependabot or Renovate.
 - You do not need local or CI enforcement for version drift.
 - You prefer manually pinning versions without automated checks.
-- You do not need package-specific or workspace-specific dependency policy.
+- You do not need separate dependency settings for different package managers or workspaces.
 
 ---
 
@@ -1469,7 +1474,7 @@ Stable releases also provide standalone Homebrew binaries for macOS and Linux th
 ### 0.3.1 compatibility
 
 The v1 CLI keeps the final pre-1.0 contract from `0.3.1`: the `codependence`
-and `cdp` binaries, pre-1.0 CLI flags, flat and embedded `package.json` policy,
+and `cdp` binaries, pre-1.0 CLI flags, flat configuration and embedded `package.json` settings,
 and listed-only `codependencies` behavior. The named `script` export retains
 the pre-1.0 non-throwing API. Use `checkFiles` or `codependence` when callers
 need v1 errors and version-diff results.
