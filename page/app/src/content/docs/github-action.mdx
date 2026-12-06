@@ -34,7 +34,7 @@ an exact tool version.
 
 <CodeDemo label="Explore the Bun workflow step" steps={[
   { line: 1, label: "Load the action", note: "The commit SHA pins this step to the v1.1.1 release." },
-  { line: 3, label: "Target Bun", note: "This run selects the Bun targets from the repository policy. Other managers can run on their own schedules." },
+  { line: 3, label: "Target Bun", note: "This run selects the Bun targets from the repository configuration. Other managers can run on their own schedules." },
   { line: 4, label: "Pin the runtime", note: "The runner uses Bun 1.3.14 for this job. The action version is set separately on the uses line." },
 ]}>
 
@@ -126,6 +126,6 @@ with:
     go=1.24.5
 ```
 
-Python targets also accept `pip`, `pipenv`, `poetry`, and `conda`, with exact tool versions. Pip, Pipenv, and Poetry are installed in an isolated environment; Conda uses a pinned setup-miniconda action. Pip and Conda targets need `lockfile: false` or an explicit custom lockfile. CLI onboarding generates the appropriate lockfile policy.
+Python targets also accept `pip`, `pipenv`, `poetry`, and `conda`, with exact tool versions. Pip, Pipenv, and Poetry are installed in an isolated environment; Conda uses a pinned setup-miniconda action. Pip and Conda targets need `lockfile: false` or an explicit custom lockfile. CLI onboarding generates the appropriate lockfile requirements.
 
 </section>

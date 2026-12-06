@@ -1,6 +1,6 @@
 ---
 title: Node
-description: Check a manifest from Node, inspect proposed edits, and apply a dependency policy.
+description: Check a manifest from Node, inspect proposed edits, and update dependencies.
 ---
 
 ## Check a manifest from a script
@@ -15,7 +15,7 @@ Suppose your project requires lodash `4.17.21` but its manifest still declares `
 }
 ```
 
-Run `npm install --save-dev codependence`. Save the following script beside `package.json` and run `node check.mjs` from that directory. The CLI reads repository configuration. When calling the Node API, pass the files and policy directly.
+Run `npm install --save-dev codependence`. Save the following script beside `package.json` and run `node check.mjs` from that directory. The CLI reads repository configuration. When calling the Node API, pass the files and configuration directly.
 
 ```javascript title="check.mjs"
 import { checkFiles } from "codependence";
@@ -59,7 +59,7 @@ Run `node report.mjs` before applying the update. It prints:
 lodash: 4.17.20 -> 4.17.21
 ```
 
-Each `VersionDiff` includes the package name, its current declaration, the target version (`latest`), whether the package is listed in the policy (`isPinned`), and whether it qualifies for an edit (`willUpdate`). The return type is `Promise<VersionDiff[] | void>`. A formatted call can still reject, for example when a required lockfile is missing.
+Each `VersionDiff` includes the package name, its current declaration, the target version (`latest`), whether the package is listed in `codependencies` (`isPinned`), and whether it qualifies for an edit (`willUpdate`). The return type is `Promise<VersionDiff[] | void>`. A formatted call can still reject, for example when a required lockfile is missing.
 
 ## Apply the edit
 
@@ -92,7 +92,7 @@ const diffs = await checkFiles({
 ```
 
 <CodeDemo label="checkFiles(options) diff" steps={[
-  { line: 2, label: "Lodash version", note: "The policy requires 4.17.21. Running the check leaves this edit for you to apply." },
+  { line: 2, label: "Lodash version", note: "The configuration requires 4.17.21. Running the check leaves this edit for you to apply." },
 ]}>
 
 ```diff title="package.json (required change)"
@@ -115,7 +115,7 @@ await codependence({ codependencies: [{ lodash: "4.17.21" }] });
 ```
 
 <CodeDemo label="codependence(options) diff" steps={[
-  { line: 2, label: "Lodash version", note: "The policy requires 4.17.21. Running the check leaves this edit for you to apply." },
+  { line: 2, label: "Lodash version", note: "The configuration requires 4.17.21. Running the check leaves this edit for you to apply." },
 ]}>
 
 ```diff title="package.json (required change)"
@@ -297,7 +297,7 @@ await checkFiles({
 ```
 
 <CodeDemo label="language diff" steps={[
-  { line: 2, label: "Changed line", note: "The Docker policy requires this base image tag. The check reports the mismatch." },
+  { line: 2, label: "Changed line", note: "The Docker configuration requires this base image tag. The check reports the mismatch." },
 ]}>
 
 ```diff title="Dockerfile (required change)"
@@ -307,7 +307,7 @@ await checkFiles({
 
 </CodeDemo>
 
-`SupportedLanguage`. Select the manifest provider explicitly. This example checks the tag on an Alpine base image in a Dockerfile.
+`SupportedLanguage`. Select the manifest type explicitly. This example checks the tag on an Alpine base image in a Dockerfile.
 
 ### `packageManager`
 
@@ -399,7 +399,7 @@ await checkFiles({
 ```
 
 <CodeDemo label="codependencies diff" steps={[
-  { line: 2, label: "Lodash version", note: "The policy requires 4.17.21. Running the check leaves this edit for you to apply." },
+  { line: 2, label: "Lodash version", note: "The configuration requires 4.17.21. Running the check leaves this edit for you to apply." },
 ]}>
 
 ```diff title="package.json (required change)"
@@ -409,7 +409,9 @@ await checkFiles({
 
 </CodeDemo>
 
-`Array<string | Record<string, string>>`. A name requests a lookup. An object sets the required version declaration.
+`Array<string | Record<string, string>>`. In `verbose` mode, a name selects a package for a version lookup, and an object chooses its target version or range. For Node manifests, a numeric target preserves the existing prefix except `<` and `>`, which are removed. For example, `^4.17.20` becomes `^4.17.21`, while `<2.0.0` with target `3.0.0` becomes `3.0.0`. An explicit range is used as written.
+
+In `precise` mode, listed declarations stay unchanged. A range such as `^4.17.21` remains a range; it does not lock the installed package to exactly `4.17.21`. Use the package manager's lockfile to record resolved versions. In reports, `isPinned` means the package is listed in `codependencies`; `mode` determines whether it can be updated.
 
 ### `mode`
 
@@ -435,7 +437,14 @@ await checkFiles({
 
 </CodeDemo>
 
-`"verbose" | "precise"`. Verbose mode checks the listed dependencies. Precise mode checks the others and holds the listed packages back.
+`"verbose" | "precise"` selects which packages to check and, with `update: true`, update.
+
+| Mode | Packages checked and eligible for updates |
+| --- | --- |
+| `verbose` | Only packages listed in `codependencies` |
+| `precise` | Other packages; listed declarations stay unchanged |
+
+`mode: "verbose"` selects packages. The separate `verbose: true` option adds logging without changing the selection.
 
 ### `permissive`
 
@@ -477,7 +486,7 @@ await checkFiles({
 ```
 
 <CodeDemo label="level diff" steps={[
-  { line: 2, label: "Lodash version", note: "The last version number changes. This update qualifies for the patch policy." },
+  { line: 2, label: "Lodash version", note: "The last version number changes. This update qualifies for the patch update level." },
 ]}>
 
 ```diff title="package.json (eligible patch)"
@@ -503,7 +512,7 @@ await checkFiles({
 ```
 
 <CodeDemo label="update diff" steps={[
-  { line: 2, label: "Lodash version", note: "Writes the pinned patch version to package.json." },
+  { line: 2, label: "Lodash version", note: "Writes the requested patch version to package.json." },
 ]}>
 
 ```diff title="package.json"

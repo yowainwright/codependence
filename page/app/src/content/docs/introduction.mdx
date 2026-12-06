@@ -14,9 +14,9 @@ description: Codependence updates your project's dependencies. Apply updates loc
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/yowainwright/codependence/badge)](https://scorecard.dev/viewer/?uri=github.com/yowainwright/codependence)
 [![codecov](https://codecov.io/gh/yowainwright/codependence/branch/main/graph/badge.svg)](https://codecov.io/gh/yowainwright/codependence)
 
-**One configuration for every dependency manager.**
+**One configuration for every package manager.**
 
-**Codependence** checks and updates dependency versions using [one-to-many](https://en.wikipedia.org/wiki/One-to-many_%28data_model%29) project policies with support for Node, Python, Go, Rust, Docker, GitHub Actions, and Helm.
+**Codependence** checks and updates dependencies across package managers for Node, Python, Go, and Rust. It also supports Docker, GitHub Actions, and Helm.
 
 This means you control how you update and why you update dependencies. Versus other tools, Codependence caters to a project's context vs a dependency's context.
 
@@ -42,9 +42,11 @@ brew install yowainwright/tap/codependence
 
 ## Main Use Case
 
-**Pin lodash and update the rest**
+**Keep lodash unchanged and update the rest**
 
-Suppose your app needs lodash `4.17.21`. Declare that exact version in `package.json`. Put this config beside it to keep lodash there while updating the other packages and Docker base images to their latest eligible versions.
+Suppose your app needs lodash `4.17.21`. Declare that exact version in `package.json`. Put this config beside it to keep lodash's declaration unchanged while updating the other packages and Docker base images to their latest eligible versions.
+
+`mode: "precise"` means “leave listed declarations unchanged and check the rest.” A declaration such as `^4.17.21` would also stay unchanged; the range still allows more than one version.
 
 <CodeDemo label="Configure both updates" steps={[
   { line: 7, label: "Hold back lodash", note: "In precise mode this list names the exceptions. Lodash keeps its declared version." },
@@ -82,7 +84,7 @@ codependence --update --dryRun
 For example, if React resolves to `19.1.0` and Alpine to `3.20`, the diff includes both updates. Lodash stays at `4.17.21`.
 
 <CodeDemo label="Review the two changes" steps={[
-  { line: 4, label: "Pinned package", note: "Lodash appears as context in the diff. Its version stays at 4.17.21." },
+  { line: 4, label: "Unchanged package", note: "Lodash appears as context in the diff. Its version stays at 4.17.21." },
   { line: 6, label: "React update", note: "React is outside the exception list, so its version updates." },
   { line: 11, label: "Alpine tag", note: "The same run updates the Docker base image." },
 ]}>

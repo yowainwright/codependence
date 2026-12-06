@@ -8,7 +8,7 @@ export const SEARCH_DATA: SearchResult[] = [
     title: "Introduction",
     description: "Check and update dependency versions",
     content:
-      "Pin lodash and preview updates to the other packages and Docker images. Review the changes in one pull request.",
+      "Keep lodash unchanged and preview updates to the other packages and Docker images. Review the changes in one pull request.",
     slug: "introduction",
   },
   {
@@ -37,8 +37,8 @@ export const SEARCH_DATA: SearchResult[] = [
     slug: "recipes",
   },
   {
-    title: "Supported languages",
-    description: "Supported files and dependency managers",
+    title: "Package managers and files",
+    description: "Package managers and other supported files",
     content: "Find supported files and try Python requirements.txt, Go go.mod, and Rust Cargo.toml update examples.",
     slug: "supported-languages",
   },
@@ -105,7 +105,7 @@ export const SIDEBAR = [
         href: resolveDocsUrl("usage"),
       },
       {
-        title: "Supported languages",
+        title: "Package managers and files",
         href: resolveDocsUrl("supported-languages"),
       },
       {

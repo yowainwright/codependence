@@ -5,7 +5,7 @@ description: Run a dependency check, choose which files to update, and configure
 
 ## Run a check
 
-Install Codependence in the project and run it from the directory that contains your policy.
+Install Codependence in the project and run it from the directory that contains your configuration.
 
 ```sh
 npm install --save-dev codependence
@@ -13,17 +13,28 @@ npx codependence init config
 npx codependence
 ```
 
-> [!NOTE]
-> A check exits with status `1` when a dependency needs an update. Run `--update --dryRun` to see the proposed edits.
+Preview the changes, then apply them:
 
 ```sh
 npx codependence --update --dryRun
 npx codependence --update
 ```
 
+### Exit status
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Check passed or update completed. |
+| `1` | A check or dry run found updates. |
+| `2` | Configuration or execution error. |
+
 ## Configuration options
 
-Put a `.codependencerc` at the repository root. In this example, the CLI checks the lodash declaration in the web app’s manifest against `4.17.21`.
+`init config` updates named `config` entries. It rejects flat dependency settings and `targets` configurations; edit those manually or convert them to named `config` entries first.
+
+For a new setup with only a root `package.json`, it writes a `codependence` object there. Other setups get `.codependencerc`, plus a path from `package.json` when present.
+
+This example uses a root `.codependencerc` to check the web app’s lodash declaration against `4.17.21`.
 
 ```json title=".codependencerc"
 {
@@ -40,17 +51,19 @@ Put a `.codependencerc` at the repository root. In this example, the CLI checks 
 | Field | What it controls |
 | --- | --- |
 | `path`, `manager` | The manifest path relative to the config file and the tool that owns it. Give each manifest a separate entry under `config`. |
-| `codependencies` | A name such as `"lodash"` looks up a version. An object such as `{ "lodash": "4.17.21" }` sets the required declaration. Node policies also accept ranges and trailing wildcards such as `"@team/*"`. |
-| `mode` | `verbose` checks the listed packages. `precise` holds them back and checks the rest. Existing configs can use `permissive: true` for precise mode. |
+| `codependencies` | Select packages by name, or choose a target version or range with an object such as `{ "lodash": "4.17.21" }`. Node configuration also accepts trailing wildcards such as `"@team/*"`. |
+| `mode` | `verbose` checks only listed packages. `precise` leaves listed declarations unchanged and checks the rest. Updates require `--update`. |
 | `level` | Allow `patch`, `minor`, or `major` updates. The default is `major`. |
 | `lockfile` | Set `true` to require a standard lockfile, or supply a relative path or list of paths. Each target can override the root setting. |
 | `rootDir`, `ignore` | Set the search directory and exclude files that match the listed globs. |
 
-For glob-based selection, use a `targets` array with a `manager` and `files` on each target. Choose one root form per config file. Existing projects can also keep a policy under `codependence` in `package.json`.
+For glob-based selection, use a `targets` array with a `manager` and `files` on each target. Choose one root form per config file. Existing projects can also keep configuration under `codependence` in `package.json`.
 
-### Supported managers
+A target version chooses what to write in `verbose` mode. For Node manifests, a numeric target preserves the existing prefix except `<` and `>`, which are removed. For example, `^4.17.20` becomes `^4.17.21`, while `<2.0.0` with target `3.0.0` becomes `3.0.0`. An explicit range such as `^4.17.21` is used as written. To leave a declaration unchanged, list the package name with `mode: "precise"`. A version range is not an exact installed version; the package manager's lockfile records the resolved versions.
 
-Use `npm`, `pnpm`, `yarn`, or `bun` for Node manifests. Experimental managers include `pip`, `pipenv`, `poetry`, `uv`, `conda`, `go`, `rust`, `docker`, `github-actions`, `circleci`, `helm`, `kubernetes`, `kustomize`, and `terraform`. For CircleCI, Helm, Kubernetes, Kustomize, and Terraform, give each dependency an explicit version in `verbose` mode.
+### Package managers and supported files
+
+Use `npm`, `pnpm`, `yarn`, or `bun` for Node manifests. See [package managers and supported files](/docs/supported-languages/) for every `manager` value, including Docker, CI, and infrastructure files. CircleCI, Helm, Kubernetes, Kustomize, and Terraform require explicit version objects in `verbose` mode.
 
 ## Commands and arguments
 
@@ -61,7 +74,7 @@ npx codependence
 ```
 
 <CodeDemo label="codependence diff" steps={[
-  { line: 2, label: "Lodash version", note: "The policy requires 4.17.21. Running the check leaves this edit for you to apply." },
+  { line: 2, label: "Lodash version", note: "The configuration requires 4.17.21. Running the check leaves this edit for you to apply." },
 ]}>
 
 ```diff title="package.json (required change)"
@@ -80,10 +93,10 @@ npx codependence init packages/web
 ```
 
 <CodeDemo label="init diff" steps={[
-  { line: 2, label: "Changed line", note: "Choosing lodash during local setup adds it to the project policy." },
+  { line: 2, label: "Changed line", note: "Choosing lodash during local setup adds it to the project configuration." },
 ]}>
 
-```diff title="package.json (generated policy excerpt)"
+```diff title="package.json (generated configuration excerpt)"
 +        "codependencies": [
 +          "lodash"
 +        ]
@@ -100,10 +113,10 @@ npx codependence init config packages/web
 ```
 
 <CodeDemo label="init config diff" steps={[
-  { line: 2, label: "Changed line", note: "Choosing lodash during local setup adds it to the project policy." },
+  { line: 2, label: "Changed line", note: "Choosing lodash during local setup adds it to the project configuration." },
 ]}>
 
-```diff title="package.json (generated policy excerpt)"
+```diff title="package.json (generated configuration excerpt)"
 +        "codependencies": [
 +          "lodash"
 +        ]
@@ -139,7 +152,7 @@ npx codependence init rc react lodash
 ```
 
 <CodeDemo label="init rc diff" steps={[
-  { line: 4, label: "Changed line", note: "Both package names become entries in the new policy." },
+  { line: 4, label: "Changed line", note: "Both package names become entries in the new configuration." },
 ]}>
 
 ```diff title=".codependencerc"
@@ -162,10 +175,10 @@ npx codependence init package react lodash
 ```
 
 <CodeDemo label="init package diff" steps={[
-  { line: 4, label: "Changed line", note: "The policy lives inside package.json." },
+  { line: 4, label: "Changed line", note: "The configuration lives inside package.json." },
 ]}>
 
-```diff title="package.json (policy excerpt)"
+```diff title="package.json (configuration excerpt)"
 +  "codependence": {
 +    "codependencies": [
 +      "react",
@@ -200,7 +213,15 @@ npx codependence init default lodash
 
 Legacy spelling for writing a flat `.codependencerc` in the current directory.
 
-## Select files and policy
+## Select files and packages
+
+| Option | What it selects |
+| --- | --- |
+| `--config <file>` | Read this configuration file. |
+| `--searchPath <directory>` | Start looking here for configuration. |
+| `--rootDir <directory>` | Resolve manifest file patterns from here. |
+
+From the repository root, `--searchPath packages/web` looks in that directory and its parents for configuration. The loaded configuration decides which manifests are checked. Paths in named `config` entries are relative to the configuration file.
 
 ### `--config <path>`
 
@@ -209,7 +230,7 @@ npx codependence --config ./config/.codependencerc
 ```
 
 <CodeDemo label="--config diff" steps={[
-  { line: 2, label: "Lodash version", note: "The config file passed on the command line supplies this pin." },
+  { line: 2, label: "Lodash version", note: "The config file passed on the command line supplies this target version." },
 ]}>
 
 ```diff title="package.json (required by config/.codependencerc)"
@@ -219,7 +240,7 @@ npx codependence --config ./config/.codependencerc
 
 </CodeDemo>
 
-Read policy from a specific configuration file. Alias `-c`.
+Read settings from a specific configuration file. Alias `-c`.
 
 ### `--searchPath <directory>`
 
@@ -258,7 +279,7 @@ npx codependence --target npm go
 
 </CodeDemo>
 
-Run only the named managers from the repository policy.
+Run only the named managers from the repository configuration.
 
 ### `--rootDir <directory>`
 
@@ -337,7 +358,7 @@ npx codependence --language docker --files Dockerfile --codependencies alpine
 
 Select a provider for a one-off run. Accepted values are `nodejs`, `python`, `go`, `rust`, `docker`, `github-actions`, `circleci`, `helm`, `kubernetes`, `kustomize`, and `terraform`. Alias `-l`.
 
-### `--codependencies <rules...>`
+### `--codependencies <packages...>`
 
 ```sh
 npx codependence --codependencies lodash react
@@ -376,7 +397,7 @@ npx codependence --yarnConfig --codependencies lodash
 
 Use Yarn for Node dependency lookups. Alias `-y`.
 
-### `--lockfile [policy]`
+### `--lockfile [requirement]`
 
 ```sh
 npx codependence --lockfile pnpm-lock.yaml
@@ -392,7 +413,7 @@ npx codependence --lockfile pnpm-lock.yaml
 
 </CodeDemo>
 
-Require a standard lockfile with `true`, supply a repository-relative lockfile path, or allow manifest-only changes with `false`.
+Require a standard lockfile with `true`, supply a repository-relative lockfile path, or allow manifest-only changes with `false`. This checks that required files exist. Refresh Node lockfiles with your package manager after updating.
 
 ## Check and update
 
@@ -413,7 +434,14 @@ npx codependence --mode precise --codependencies react
 
 </CodeDemo>
 
-`verbose` checks the listed packages. `precise` holds those packages back while checking the rest. Alias `-m`.
+Select which packages to check and, with `--update`, update. Alias `-m`.
+
+| Mode | Packages checked and eligible for updates |
+| --- | --- |
+| `verbose` | Only packages listed in `codependencies` |
+| `precise` | Other packages; listed declarations stay unchanged |
+
+`--mode verbose` selects packages. The separate `--verbose` flag adds logging without changing that selection.
 
 ### `--permissive`
 
@@ -432,7 +460,7 @@ npx codependence --permissive --codependencies react
 
 </CodeDemo>
 
-Hold the listed packages back and check the rest. This is the compatibility flag for precise mode.
+Compatibility flag for `--mode precise`: leave listed declarations unchanged and check the rest. Use `--update` to apply changes to the other packages.
 
 ### `--level <level>`
 
@@ -441,7 +469,7 @@ npx codependence --level patch --update --dryRun
 ```
 
 <CodeDemo label="--level diff" steps={[
-  { line: 2, label: "Lodash version", note: "The last version number changes. This update qualifies for the patch policy." },
+  { line: 2, label: "Lodash version", note: "The last version number changes. This update qualifies for the patch update level." },
 ]}>
 
 ```diff title="package.json (eligible patch)"
@@ -472,7 +500,7 @@ npx codependence --update
 ```
 
 <CodeDemo label="--update diff" steps={[
-  { line: 2, label: "Lodash version", note: "Writes the pinned patch version to package.json." },
+  { line: 2, label: "Lodash version", note: "Writes the requested patch version to package.json." },
 ]}>
 
 ```diff title="package.json"
@@ -483,6 +511,12 @@ npx codependence --update
 </CodeDemo>
 
 Write eligible changes to the selected manifests. Alias `-u`.
+
+For Node projects, `--update` edits `package.json`. Run your package manager afterward to install dependencies and refresh the lockfile. For pnpm:
+
+```sh
+pnpm install
+```
 
 ### `--dryRun`
 
@@ -541,7 +575,7 @@ npx codependence --watch
 ```
 
 <CodeDemo label="--watch diff" steps={[
-  { line: 2, label: "Lodash version", note: "Saving this edit puts lodash below its pin. The next check reports it." },
+  { line: 2, label: "Lodash version", note: "Saving this edit puts lodash below its configured version. The next check reports it." },
 ]}>
 
 ```diff title="package.json (edit while watching)"
@@ -630,7 +664,7 @@ npx codependence --verbose
 
 </CodeDemo>
 
-Include additional details such as runtime and cache statistics. Alias `-v`.
+Include additional details such as runtime and cache statistics. Alias `-v`. This controls logging; `--mode verbose` controls package selection.
 
 ### `--debug`
 
@@ -771,10 +805,10 @@ npx codependence init --enforcement local
 ```
 
 <CodeDemo label="--enforcement diff" steps={[
-  { line: 2, label: "Changed line", note: "Choosing lodash during local setup adds it to the project policy." },
+  { line: 2, label: "Changed line", note: "Choosing lodash during local setup adds it to the project configuration." },
 ]}>
 
-```diff title="package.json (generated policy excerpt)"
+```diff title="package.json (generated configuration excerpt)"
 +        "codependencies": [
 +          "lodash"
 +        ]
@@ -782,7 +816,7 @@ npx codependence init --enforcement local
 
 </CodeDemo>
 
-Choose where guided setup will enforce the policy.
+Choose where guided setup will run dependency checks and updates.
 
 ### `--repository <owner/name>`
 
@@ -809,10 +843,10 @@ npx codependence init config --non-interactive --mode verbose --codependencies l
 ```
 
 <CodeDemo label="--non-interactive diff" steps={[
-  { line: 2, label: "Changed line", note: "The command supplies lodash, so setup can write the policy without prompting." },
+  { line: 2, label: "Changed line", note: "The command supplies lodash, so setup can write the configuration without prompting." },
 ]}>
 
-```diff title="package.json (generated policy excerpt)"
+```diff title="package.json (generated configuration excerpt)"
 +        "codependencies": [
 +          "lodash"
 +        ]
@@ -829,10 +863,10 @@ npx codependence init --enforcement local --skip-install
 ```
 
 <CodeDemo label="--skip-install diff" steps={[
-  { line: 2, label: "Changed line", note: "Setup writes the local policy and skips installing the CLI." },
+  { line: 2, label: "Changed line", note: "Setup writes the local configuration and skips installing the CLI." },
 ]}>
 
-```diff title="package.json (generated policy excerpt)"
+```diff title="package.json (generated configuration excerpt)"
 +        "codependencies": [
 +          "lodash"
 +        ]

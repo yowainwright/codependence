@@ -41,6 +41,8 @@ codependence --target go --update --dryRun
 
 ## One-off CLI check
 
+Pass package names to `--codependencies`. Put target versions or ranges in `.codependencerc`.
+
 ```sh
 codependence --codependencies lodash fs-extra
 ```
@@ -51,10 +53,12 @@ codependence --codependencies lodash fs-extra
 codependence --codependencies '@foo/*' --update
 ```
 
-## Permissive mode (update all except specific)
+## Keep selected packages unchanged and update the rest
+
+Use `precise` mode to leave the listed manifest declarations unchanged. `--permissive` remains available as a compatibility flag for the same behavior.
 
 ```sh
-codependence --codependencies 'react' 'lodash' --permissive --update
+codependence --mode precise --codependencies react lodash --update
 ```
 
 ## Legacy flat config
@@ -88,7 +92,7 @@ codependence --format json
 
 ## Save a report from a failing check
 
-Suppose the app declares lodash `4.17.20` and its policy requires `4.17.21`. Save the check result before updating.
+Suppose the app declares lodash `4.17.20` and its configuration requires `4.17.21`. Save the check result before updating.
 
 ```sh
 codependence --format json --outputFile dependency-report.json
