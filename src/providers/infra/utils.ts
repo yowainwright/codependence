@@ -77,7 +77,8 @@ export const appendDependencyVersion = (
   version: string,
 ): void => {
   const dependencyVersions = manifest.dependencyVersions || {};
-  const versions = dependencyVersions[name] || [];
+  const hasVersions = Object.hasOwn(dependencyVersions, name);
+  const versions = hasVersions ? dependencyVersions[name] : [];
   dependencyVersions[name] = versions.concat(version);
   manifest.dependencyVersions = dependencyVersions;
   manifest.dependencies[name] = version;
@@ -196,7 +197,8 @@ export const isSafeImageName = (value: string | undefined): value is string => {
 export const isSafeImageVersion = (value: string | undefined): value is string => {
   if (!value) return false;
   if (hasTemplate(value)) return false;
-  return IMAGE_TAG_PATTERN.test(value);
+  const isSafe = value.length <= 128 && IMAGE_TAG_PATTERN.test(value);
+  return isSafe;
 };
 
 export const hasTemplate = (value: string | undefined): boolean => {
@@ -207,10 +209,27 @@ export const hasTemplate = (value: string | undefined): boolean => {
 const readQuotedScalarRange = (raw: string, start: number): ScalarRange | null => {
   const quote = raw[start];
   const valueStart = start + 1;
-  const end = raw.indexOf(quote, valueStart);
+  const end = quotedScalarEnd(raw, valueStart, quote);
   if (end < 0) return null;
 
   return { end, start: valueStart, value: raw.slice(valueStart, end) };
+};
+
+const quotedScalarEnd = (raw: string, start: number, quote: string): number => {
+  let index = start;
+  while (index < raw.length) {
+    const character = raw[index];
+    const isEscape = quote === '"' && character === "\\";
+    const isDoubledQuote = quote === "'" && raw.startsWith("''", index);
+    const skipsPair = isEscape || isDoubledQuote;
+    if (skipsPair) {
+      index += 2;
+      continue;
+    }
+    if (character === quote) return index;
+    index += 1;
+  }
+  return -1;
 };
 
 const plainScalarEnd = (raw: string, start: number): number => {

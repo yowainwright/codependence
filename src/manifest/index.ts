@@ -1,5 +1,7 @@
 import { basename, dirname, isAbsolute, relative, resolve, sep, win32 } from "path";
 import {
+  BUILTIN_MANAGERS,
+  ComposeProvider,
   DockerProvider,
   GoProvider,
   CircleCIProvider,
@@ -101,15 +103,6 @@ export {
   validatePackageName,
   versionCache,
 } from "./utils";
-const LOCKFILE_EXEMPT_LANGUAGES = new Set<SupportedLanguage>([
-  LANGUAGES.DOCKER,
-  LANGUAGES.CIRCLECI,
-  LANGUAGES.GITHUB_ACTIONS,
-  LANGUAGES.HELM,
-  LANGUAGES.KUBERNETES,
-  LANGUAGES.KUSTOMIZE,
-  LANGUAGES.TERRAFORM,
-]);
 const CIRCLECI_MANIFESTS = new Set([
   MANIFEST_FILES.CIRCLECI_CONFIG_YML,
   MANIFEST_FILES.CIRCLECI_CONFIG_YAML,
@@ -834,6 +827,7 @@ const inferLanguageFromFile = (file: string): SupportedLanguage | null => {
   const isKubernetesManifest = isKubernetesDir && isYamlManifest;
 
   if (manifestName === MANIFEST_FILES.PACKAGE_JSON) return LANGUAGES.NODEJS;
+  if (DEFAULT_FILE_MATCHERS[LANGUAGES.COMPOSE].includes(normalizedFile)) return LANGUAGES.COMPOSE;
   if (manifestName === MANIFEST_FILES.GO_MOD) return LANGUAGES.GO;
   if (manifestName === MANIFEST_FILES.CARGO_TOML) return LANGUAGES.RUST;
   if (manifestName === MANIFEST_FILES.DOCKERFILE) return LANGUAGES.DOCKER;
@@ -878,7 +872,7 @@ const assertRequiredLockfiles = (
   if (!lockfile) return;
 
   const lockfileManagers = manifests.filter(
-    ({ language }) => !LOCKFILE_EXEMPT_LANGUAGES.has(language),
+    ({ packageManager }) => BUILTIN_MANAGERS[packageManager].lockfileRequired,
   );
   lockfileManagers.forEach((manifest) => assertStandardLockfile(manifest, rootDir));
 };
@@ -1062,6 +1056,7 @@ const resolvePythonManager = (
 };
 
 const infrastructureProviders = () => ({
+  compose: ComposeProvider,
   docker: DockerProvider,
   circleci: CircleCIProvider,
   "github-actions": GitHubActionsProvider,
@@ -1613,12 +1608,20 @@ const applyManifestUpdates = async (
   const recorded = Object.entries<readonly string[]>(
     loadedManifest.manifest.dependencyVersions ?? {},
   );
-  const held = recorded.filter(([name]) => !updatedNames.has(name));
-  if (held.length) {
-    const unchanged = held.map(([name, versions]) => [name, unchangedVersionResolutions(versions)]);
+  if (recorded.length) {
+    const isManifestOnly = !loadedManifest.provider.capabilities.supportsLatestResolution;
+    const resolutions = recorded.flatMap(([name, versions]) => {
+      if (!updatedNames.has(name)) return [[name, dependencyVersionResolutions(versions)]];
+      const resolved = updatedManifest.resolvedDependencyVersions?.[name];
+      if (resolved) return [[name, resolved]];
+      if (!isManifestOnly) return [];
+      const target = updatedManifest.dependencies[name];
+      const explicit = dependencyVersionResolutions(versions, target);
+      return [[name, explicit]];
+    });
     updatedManifest.resolvedDependencyVersions = {
       ...updatedManifest.resolvedDependencyVersions,
-      ...Object.fromEntries(unchanged),
+      ...Object.fromEntries(resolutions),
     };
   }
   await loadedManifest.provider.writeManifest(loadedManifest.path, updatedManifest);
@@ -1727,13 +1730,19 @@ const selectedVersionResolutions = (
   const entries = Object.entries(resolutions).map(([name, versions]) => {
     const isSelected = versionMap[name] !== undefined;
     if (isSelected) return [name, versions];
-    const unchangedVersions = unchangedVersionResolutions(Object.keys(versions));
+    const unchangedVersions = dependencyVersionResolutions(Object.keys(versions));
     return [name, unchangedVersions];
   });
   return Object.fromEntries(entries);
 };
 
-const unchangedVersionResolutions = (versions: readonly string[]): Record<string, string> => {
-  const entries = versions.map((version) => [version, version]);
+const dependencyVersionResolutions = (
+  versions: readonly string[],
+  target?: string,
+): Record<string, string> => {
+  const entries = versions.map((version) => {
+    const resolved = target ?? version;
+    return [version, resolved];
+  });
   return Object.fromEntries(entries);
 };

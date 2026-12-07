@@ -1,15 +1,8 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { LANGUAGES, MANIFEST_FILES } from "../providers/constants";
-import type {
-  CheckFiles,
-  CodependenceManifest,
-  CodependenceTarget,
-  DependencyManager,
-  Options,
-  SupportedLanguage,
-} from "../types";
-import { CONFIG_FILES, DEFAULT_MANAGER_FILES, NODE_MANAGERS, PYTHON_MANAGERS } from "./constants";
+import { BUILTIN_MANAGERS, MANIFEST_FILES } from "../providers/constants";
+import type { CheckFiles, CodependenceManifest, CodependenceTarget, Options } from "../types";
+import { CONFIG_FILES, DEFAULT_MANAGER_FILES } from "./constants";
 import type { ConfigResult } from "./types";
 import { ConfigLoadError, loadPackageJson, loadRcFile } from "./utils";
 
@@ -54,7 +47,7 @@ const manifestTarget = (value: unknown, rootDir?: string): CodependenceTarget =>
 
 const targetOptions = (target: CodependenceTarget, options: Options): CheckFiles => {
   const { manager, files: configuredFiles, ...policy } = target;
-  const language = languageForManager(manager);
+  const language = BUILTIN_MANAGERS[manager].provider;
   const files = configuredFiles ?? DEFAULT_MANAGER_FILES[manager].slice();
 
   return Object.assign({}, sharedOptions(options), policy, {
@@ -65,12 +58,6 @@ const targetOptions = (target: CodependenceTarget, options: Options): CheckFiles
   });
 };
 
-const languageForManager = (manager: DependencyManager): SupportedLanguage => {
-  if (NODE_MANAGERS.has(manager)) return LANGUAGES.NODEJS;
-  if (PYTHON_MANAGERS.has(manager)) return LANGUAGES.PYTHON;
-
-  return manager as SupportedLanguage;
-};
 const sharedOptions = (options: Options): CheckFiles => ({
   isCLI: options.isCLI,
   isTesting: options.isTesting,

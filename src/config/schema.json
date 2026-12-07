@@ -25,6 +25,7 @@
         "go",
         "rust",
         "circleci",
+        "compose",
         "docker",
         "github-actions",
         "helm",
@@ -35,7 +36,7 @@
     },
     "explicitPinManager": {
       "type": "string",
-      "enum": ["circleci", "helm", "kubernetes", "kustomize", "terraform"]
+      "enum": ["circleci", "compose", "helm", "kubernetes", "kustomize", "terraform"]
     },
     "objectCodependency": {
       "type": "object",
@@ -261,6 +262,7 @@
         "go",
         "rust",
         "circleci",
+        "compose",
         "docker",
         "github-actions",
         "helm",

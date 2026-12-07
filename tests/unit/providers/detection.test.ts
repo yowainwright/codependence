@@ -13,6 +13,16 @@ describe("Language Detection", () => {
     mkdirSync(tmpDir, { recursive: true });
   });
 
+  ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"].forEach((file) => {
+    test(`detects Compose from ${file}`, () => {
+      writeFileSync(join(tmpDir, file), "services:\n  web:\n    image: nginx:1.27\n");
+      const result = detectLanguage(tmpDir);
+      assert.deepStrictEqual(result, [
+        { language: "compose", packageManager: "compose", manifestFiles: [file] },
+      ]);
+    });
+  });
+
   // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
   describe("detectLanguage - Node.js", () => {
     test("should detect Node.js with npm", () => {

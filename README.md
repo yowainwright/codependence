@@ -1320,6 +1320,7 @@ Python requirements updates preserve comments, markers, hashes, and include dire
 | Tool or file | `manager` value | What Codependence updates | Status |
 | --- | --- | --- | --- |
 | [Docker](https://www.docker.com/) | `docker` | Base image references in `Dockerfile` | Experimental |
+| Compose | `compose` | Explicit service image tags in `compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml` | Experimental |
 | [GitHub Actions](https://github.com/features/actions) | `github-actions` | Action references in workflow YAML | Experimental |
 | CircleCI | `circleci` | Orb versions and executor images in `.circleci/config.yml` or `.circleci/config.yaml` | Experimental |
 | [Helm](https://helm.sh/) | `helm` | Chart dependencies in `Chart.yaml` and images in values files | Experimental |
@@ -1327,7 +1328,9 @@ Python requirements updates preserve comments, markers, hashes, and include dire
 | Kustomize | `kustomize` | Image versions in `kustomization.yaml` or `kustomization.yml` | Experimental |
 | Terraform | `terraform` | Provider and module versions in `.tf` files | Experimental |
 
-CircleCI, Helm, Kubernetes, Kustomize, and Terraform require explicit version objects in `verbose` mode. They do not resolve latest versions or support precise mode. CLI onboarding detects these files and fills in their current versions. Compose is not supported.
+CircleCI, Compose, Helm, Kubernetes, Kustomize, and Terraform require explicit version objects in `verbose` mode. They do not resolve latest versions or support precise mode. CLI onboarding detects these files and fills in their current versions.
+
+Compose updates direct `services.*.image` tags in block mappings with unquoted keys. Writes preserve comments, quotes, line endings, and unrelated fields. Unsupported service mappings, interpolation, aliases, digests, and multiline quoted scalars produce an error before writing the file. Build-only services are left unchanged.
 
 Execution options such as `update`, `dryRun`, `format`, and `noCache` stay at the root. Use `--target pnpm` or `--target go` to select entries for those managers. For a one-off run, `--language python` selects a language without changing the configuration.
 
@@ -1373,7 +1376,7 @@ dependencies, templates, digest refs, and dependencies without a version.
 | --- | --- |
 | Local repository scans | Report drift across a directory of projects, such as `~/code` |
 | Toolchain files | Keep `.nvmrc`, `.node-version`, `.tool-versions`, and `.mise.toml` aligned |
-| Compose and other CI YAML | Check service images and runtime versions in pipeline files |
+| Other CI YAML | Check service images and runtime versions in pipeline files |
 
 ---
 

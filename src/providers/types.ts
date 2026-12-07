@@ -33,6 +33,11 @@ export interface ProviderCapabilities {
   readonly versionStrategy: VersionStrategy;
 }
 
+export interface OnboardingProvider {
+  parseManifest: (filePath: string, content: string) => DependencyManifest;
+  capabilities: ProviderCapabilities;
+}
+
 export interface DependencyProvider {
   readonly language: Language;
   readonly capabilities: ProviderCapabilities;

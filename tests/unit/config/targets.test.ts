@@ -47,6 +47,18 @@ test("normalizes named manifest config for the existing target runner", () => {
 
 // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
 describe("expandTargets", () => {
+  test("routes Compose to its four root manifest defaults", () => {
+    const [target] = expandTargets({
+      targets: [{ manager: "compose", mode: "verbose", codependencies: [{ nginx: "1.27" }] }],
+    });
+    assert.strictEqual(target.language, "compose");
+    assert.deepStrictEqual(target.files, [
+      "compose.yaml",
+      "compose.yml",
+      "docker-compose.yaml",
+      "docker-compose.yml",
+    ]);
+  });
   test("keeps legacy flat options as one target", () => {
     const options = {
       language: "nodejs" as const,

@@ -1242,7 +1242,8 @@ const executeAction = async (mergedOptions: Options, actionLogger: Logger): Prom
   const options = withDefaultMode(mergedOptions);
   validateEffectiveConfig(options);
   const targets = expandTargets(options);
-  if (options.dryRun)
+  const showDryRunNotice = options.dryRun && !options.format;
+  if (showDryRunNotice)
     actionLogger.print(cyan(`\n${SYMBOLS.info} Dry run - no files will be modified\n`));
   if (options.watch) {
     await runWatchMode(targets);

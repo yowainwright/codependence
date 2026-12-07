@@ -100,7 +100,16 @@ export const detectLanguage = (rootDir: string): LanguageDetectionResult[] =>
     detectHelmManifests(rootDir),
     detectTerraformManifests(rootDir),
     detectPythonManifests(rootDir),
+    detectComposeManifests(rootDir),
   );
+
+const detectComposeManifests = (rootDir: string): LanguageDetectionResult[] => {
+  const manifestFiles = DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.COMPOSE].filter((file) =>
+    existsSync(join(rootDir, file)),
+  );
+  if (manifestFiles.length === 0) return [];
+  return [{ language: LANGUAGES.COMPOSE, packageManager: LANGUAGES.COMPOSE, manifestFiles }];
+};
 
 const hasAnyFile = (rootDir: string, files: readonly string[]): boolean =>
   files.some((file) => existsSync(join(rootDir, file)));
