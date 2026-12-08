@@ -1,8 +1,4 @@
-import type {
-  LANGUAGES,
-  NODE_PACKAGE_MANAGERS,
-  PYTHON_PACKAGE_MANAGERS,
-} from "./providers/constants.js";
+import type { BUILTIN_MANAGERS, LANGUAGES } from "./providers/constants.js";
 import type { INIT_TYPES } from "./constants.js";
 import configurationSchema from "./config/schema.json" with { type: "json" };
 
@@ -17,18 +13,7 @@ export type LockfilePolicy = boolean | string | string[];
 export type InitType = (typeof INIT_TYPES)[number];
 export type InitInput = InitType | string[];
 export type SupportedLanguage = (typeof LANGUAGES)[keyof typeof LANGUAGES];
-export type DependencyManager =
-  | (typeof NODE_PACKAGE_MANAGERS)[keyof typeof NODE_PACKAGE_MANAGERS]
-  | (typeof PYTHON_PACKAGE_MANAGERS)[keyof typeof PYTHON_PACKAGE_MANAGERS]
-  | typeof LANGUAGES.CIRCLECI
-  | typeof LANGUAGES.GO
-  | typeof LANGUAGES.RUST
-  | typeof LANGUAGES.DOCKER
-  | typeof LANGUAGES.GITHUB_ACTIONS
-  | typeof LANGUAGES.HELM
-  | typeof LANGUAGES.KUBERNETES
-  | typeof LANGUAGES.KUSTOMIZE
-  | typeof LANGUAGES.TERRAFORM;
+export type DependencyManager = keyof typeof BUILTIN_MANAGERS;
 
 export type CodependenceTarget = {
   manager: DependencyManager;

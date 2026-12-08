@@ -81,12 +81,15 @@ describe("composite action", () => {
 
   test("accepts infrastructure manifest-only targets", () => {
     const targetOutput = runActionScript("Prepare targets", {
-      INPUT_TARGETS: "helm kubernetes kustomize terraform circleci",
+      INPUT_TARGETS: "compose helm kubernetes kustomize terraform circleci",
       INPUT_VERSION: "",
     });
 
-    assert.match(targetOutput, /list=helm kubernetes kustomize terraform circleci/);
-    assert.match(targetOutput, /branch-suffix=circleci-helm-kubernetes-kustomize-terraform/);
+    assert.match(targetOutput, /list=compose helm kubernetes kustomize terraform circleci/);
+    assert.match(
+      targetOutput,
+      /branch-suffix=circleci-compose-helm-kubernetes-kustomize-terraform/,
+    );
   });
 
   test("prepares exact versions for every Python manager", () => {

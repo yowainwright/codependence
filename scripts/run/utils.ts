@@ -69,6 +69,7 @@ const createNodeArgs = (options: TestRunnerOptions, loaderUrl: string): string[]
 
 const createTestEnvironment = (): NodeJS.ProcessEnv => {
   const env = { ...process.env };
+  env.NODE_DISABLE_COMPILE_CACHE = "1";
   delete env.NODE_OPTIONS;
   return env;
 };

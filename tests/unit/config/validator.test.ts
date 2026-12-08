@@ -461,7 +461,7 @@ describe("validateConfig", () => {
       assert.strictEqual(result.errors[0].message, '"language" must be a string, got number');
       assert.strictEqual(
         result.errors[0].suggestion,
-        "Use one of: nodejs, python, go, rust, circleci, docker, github-actions, helm, kubernetes, kustomize, terraform",
+        "Use one of: compose, nodejs, python, go, rust, circleci, docker, github-actions, helm, kubernetes, kustomize, terraform",
       );
     });
 
@@ -478,7 +478,7 @@ describe("validateConfig", () => {
       assert.strictEqual(result.errors[0].message, 'Invalid language "ruby"');
       assert.strictEqual(
         result.errors[0].suggestion,
-        "Must be one of: nodejs, python, go, rust, circleci, docker, github-actions, helm, kubernetes, kustomize, terraform",
+        "Must be one of: compose, nodejs, python, go, rust, circleci, docker, github-actions, helm, kubernetes, kustomize, terraform",
       );
     });
 

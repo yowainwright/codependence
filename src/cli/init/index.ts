@@ -153,10 +153,10 @@ const manifestCodependencies = (
   manifest: OnboardingProject["manifests"][number],
   answers: OnboardingAnswers,
 ) => {
-  const provider = ONBOARDING_PROVIDERS[manifest.manager];
+  const provider = onboardingProvider(manifest.manager);
   const selected = new Set(answers.selectedDependencies);
   const chosen = dependencies.filter(({ name }) => selected.has(name));
-  const resolvesLatest = provider?.capabilities.supportsLatestResolution ?? true;
+  const resolvesLatest = provider ? provider.capabilities.supportsLatestResolution : true;
   if (resolvesLatest) {
     const names = chosen.map(({ name }) => name);
     const codependencies = Array.from(new Set(names));
@@ -176,8 +176,8 @@ const manifestConfig = (
 ) => {
   const name = manifest.name === manifest.path ? {} : { name: manifest.name };
   const codependencies = manifestCodependencies(dependencies, manifest, answers);
-  const provider = ONBOARDING_PROVIDERS[manifest.manager];
-  const supportsPrecise = provider?.capabilities.supportsPreciseMode ?? true;
+  const provider = onboardingProvider(manifest.manager);
+  const supportsPrecise = provider ? provider.capabilities.supportsPreciseMode : true;
   const mode = supportsPrecise ? answers.mode : "verbose";
   const policy = { path: manifest.path, manager: manifest.manager, mode };
   const hasStandardLockfile = manifest.manager !== "pip" && manifest.manager !== "conda";
@@ -264,8 +264,8 @@ const policyManifests = (project: OnboardingProject, answers: OnboardingAnswers)
   const usages = dependencies.flatMap(onboardingDependencyEntries);
   const paths = new Set(usages.map(({ path }) => path));
   return project.manifests.filter(({ manager, path }) => {
-    const resolvesLatest =
-      ONBOARDING_PROVIDERS[manager]?.capabilities.supportsLatestResolution ?? true;
+    const provider = onboardingProvider(manager);
+    const resolvesLatest = provider ? provider.capabilities.supportsLatestResolution : true;
     const hasPolicy = resolvesLatest || paths.has(path);
     return hasPolicy;
   });
@@ -341,7 +341,7 @@ const analyzeOnboardingProjectSync = (files: OnboardingSourceFile[]): Onboarding
   const workspace = nodeProject?.workspace || false;
   const sourceFiles = new Map(normalizedFiles.map((file) => [file.path, file]));
   const parsed = manifests.flatMap(({ path, manager }) => {
-    const provider = ONBOARDING_PROVIDERS[manager];
+    const provider = onboardingProvider(manager);
     const source = sourceFiles.get(path);
     const hasSourceProvider = provider && source;
     if (!hasSourceProvider) return [];
@@ -423,6 +423,13 @@ export const createOnboardingSetup = (
   } catch (cause) {
     throw onboardingError(cause);
   }
+};
+
+const onboardingProvider = (manager: DependencyManager) => {
+  if (ONBOARDING_MANAGERS.has(manager as OnboardingManager)) return;
+  const provider = ONBOARDING_PROVIDERS[manager];
+  if (provider) return provider;
+  throw new Error(`Missing provider registration for ${manager}`);
 };
 
 export { OnboardingError } from "./types";

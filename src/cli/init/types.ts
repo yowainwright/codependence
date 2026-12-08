@@ -1,10 +1,7 @@
 import type { DependencyManager } from "../../types";
-import type { DependencyManifest, ProviderCapabilities } from "../../providers/types";
+import type { DependencyManifest } from "../../providers/types";
 
-export interface OnboardingProvider {
-  parseManifest: (filePath: string, content: string) => DependencyManifest;
-  capabilities: ProviderCapabilities;
-}
+export type { OnboardingProvider } from "../../providers/types";
 
 export class OnboardingError extends Error {
   readonly cause?: unknown;

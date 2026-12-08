@@ -3,9 +3,21 @@ import { test } from "node:test";
 import {
   readYamlFieldLine,
   readYamlImageLine,
+  readScalarRange,
+  isSafeImageVersion,
   updateScalarLine,
   updateYamlImageLine,
 } from "../../../../src/providers/infra/utils";
+
+test("quoted scalar ranges reject unfinished escaped and doubled-quote values", () => {
+  assert.strictEqual(readScalarRange('"echo \\"launch\\"'), null);
+  assert.strictEqual(readScalarRange("'echo ''launch''"), null);
+});
+
+test("image tags accept 128 characters and reject 129 characters", () => {
+  assert.strictEqual(isSafeImageVersion("a".repeat(128)), true);
+  assert.strictEqual(isSafeImageVersion("a".repeat(129)), false);
+});
 
 test("reads a YAML field from a CRLF line", () => {
   const field = readYamlFieldLine('  - version: "1.2.3" # keep\r');

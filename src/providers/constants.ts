@@ -1,5 +1,13 @@
+export type BuiltinManagerDefinition = {
+  readonly provider: (typeof LANGUAGES)[keyof typeof LANGUAGES];
+  readonly defaultFiles: readonly string[];
+  readonly lockfileRequired: boolean;
+  readonly lockfiles?: readonly string[];
+};
+
 export const LANGUAGES = {
   CIRCLECI: "circleci",
+  COMPOSE: "compose",
   DOCKER: "docker",
   GITHUB_ACTIONS: "github-actions",
   GO: "go",
@@ -35,6 +43,10 @@ export const MANIFEST_FILES = {
   CARGO_TOML: "Cargo.toml",
   CIRCLECI_CONFIG_YAML: ".circleci/config.yaml",
   CIRCLECI_CONFIG_YML: ".circleci/config.yml",
+  COMPOSE_YAML: "compose.yaml",
+  COMPOSE_YML: "compose.yml",
+  DOCKER_COMPOSE_YAML: "docker-compose.yaml",
+  DOCKER_COMPOSE_YML: "docker-compose.yml",
   CONDA_ENVIRONMENT_YAML: "environment.yaml",
   CONDA_ENVIRONMENT_YML: "environment.yml",
   DOCKERFILE: "Dockerfile",
@@ -93,6 +105,12 @@ export const CONDA_MANIFEST_FILES = [
 ] as const;
 
 export const DEFAULT_LANGUAGE_MANIFESTS = {
+  [LANGUAGES.COMPOSE]: [
+    MANIFEST_FILES.COMPOSE_YAML,
+    MANIFEST_FILES.COMPOSE_YML,
+    MANIFEST_FILES.DOCKER_COMPOSE_YAML,
+    MANIFEST_FILES.DOCKER_COMPOSE_YML,
+  ],
   [LANGUAGES.CIRCLECI]: [MANIFEST_FILES.CIRCLECI_CONFIG_YML, MANIFEST_FILES.CIRCLECI_CONFIG_YAML],
   [LANGUAGES.DOCKER]: [
     MANIFEST_FILES.DOCKERFILE,
@@ -132,3 +150,110 @@ export const DEFAULT_LANGUAGE_MANIFESTS = {
   [LANGUAGES.RUST]: [MANIFEST_FILES.CARGO_TOML, "**/Cargo.toml"],
   [LANGUAGES.TERRAFORM]: [MANIFEST_FILES.TERRAFORM, "**/*.tf"],
 } as const;
+
+export const BUILTIN_MANAGERS = {
+  [LANGUAGES.COMPOSE]: {
+    provider: LANGUAGES.COMPOSE,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.COMPOSE],
+    lockfileRequired: false,
+  },
+  [NODE_PACKAGE_MANAGERS.BUN]: {
+    provider: LANGUAGES.NODEJS,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.NODEJS],
+    lockfileRequired: true,
+    lockfiles: [MANIFEST_FILES.BUN_LOCK, MANIFEST_FILES.BUN_LOCK_BINARY],
+  },
+  [NODE_PACKAGE_MANAGERS.NPM]: {
+    provider: LANGUAGES.NODEJS,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.NODEJS],
+    lockfileRequired: true,
+    lockfiles: [MANIFEST_FILES.NPM_LOCK, MANIFEST_FILES.NPM_SHRINKWRAP],
+  },
+  [NODE_PACKAGE_MANAGERS.PNPM]: {
+    provider: LANGUAGES.NODEJS,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.NODEJS],
+    lockfileRequired: true,
+    lockfiles: [MANIFEST_FILES.PNPM_LOCK],
+  },
+  [NODE_PACKAGE_MANAGERS.YARN]: {
+    provider: LANGUAGES.NODEJS,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.NODEJS],
+    lockfileRequired: true,
+    lockfiles: [MANIFEST_FILES.YARN_LOCK],
+  },
+  [PYTHON_PACKAGE_MANAGERS.CONDA]: {
+    provider: LANGUAGES.PYTHON,
+    defaultFiles: CONDA_MANIFEST_FILES,
+    lockfileRequired: true,
+  },
+  [PYTHON_PACKAGE_MANAGERS.PIP]: {
+    provider: LANGUAGES.PYTHON,
+    defaultFiles: [MANIFEST_FILES.REQUIREMENTS],
+    lockfileRequired: true,
+  },
+  [PYTHON_PACKAGE_MANAGERS.PIPENV]: {
+    provider: LANGUAGES.PYTHON,
+    defaultFiles: [MANIFEST_FILES.PIPFILE],
+    lockfileRequired: true,
+    lockfiles: ["Pipfile.lock"],
+  },
+  [PYTHON_PACKAGE_MANAGERS.POETRY]: {
+    provider: LANGUAGES.PYTHON,
+    defaultFiles: [MANIFEST_FILES.PYPROJECT],
+    lockfileRequired: true,
+    lockfiles: ["poetry.lock"],
+  },
+  [PYTHON_PACKAGE_MANAGERS.UV]: {
+    provider: LANGUAGES.PYTHON,
+    defaultFiles: [MANIFEST_FILES.PYPROJECT],
+    lockfileRequired: true,
+    lockfiles: [MANIFEST_FILES.UV_LOCK],
+  },
+  [LANGUAGES.GO]: {
+    provider: LANGUAGES.GO,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.GO],
+    lockfileRequired: true,
+    lockfiles: [MANIFEST_FILES.GO_SUM],
+  },
+  [LANGUAGES.RUST]: {
+    provider: LANGUAGES.RUST,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.RUST],
+    lockfileRequired: true,
+    lockfiles: [MANIFEST_FILES.CARGO_LOCK],
+  },
+  [LANGUAGES.CIRCLECI]: {
+    provider: LANGUAGES.CIRCLECI,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.CIRCLECI],
+    lockfileRequired: false,
+  },
+  [LANGUAGES.DOCKER]: {
+    provider: LANGUAGES.DOCKER,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.DOCKER],
+    lockfileRequired: false,
+  },
+  [LANGUAGES.GITHUB_ACTIONS]: {
+    provider: LANGUAGES.GITHUB_ACTIONS,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.GITHUB_ACTIONS],
+    lockfileRequired: false,
+  },
+  [LANGUAGES.HELM]: {
+    provider: LANGUAGES.HELM,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.HELM],
+    lockfileRequired: false,
+  },
+  [LANGUAGES.KUBERNETES]: {
+    provider: LANGUAGES.KUBERNETES,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.KUBERNETES],
+    lockfileRequired: false,
+  },
+  [LANGUAGES.KUSTOMIZE]: {
+    provider: LANGUAGES.KUSTOMIZE,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.KUSTOMIZE],
+    lockfileRequired: false,
+  },
+  [LANGUAGES.TERRAFORM]: {
+    provider: LANGUAGES.TERRAFORM,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.TERRAFORM],
+    lockfileRequired: false,
+  },
+} as const satisfies Record<string, BuiltinManagerDefinition>;

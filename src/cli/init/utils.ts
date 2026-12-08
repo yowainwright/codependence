@@ -2,6 +2,7 @@ import { ACTION_REF, CHECKOUT_REF, GENERATED_ACTION_HEADER, NODE_MANAGERS } from
 import type { WorkflowArea, RenderWorkflowOptions } from "../types";
 import {
   CONDA_MANIFEST_FILES,
+  DEFAULT_LANGUAGE_MANIFESTS,
   LANGUAGES,
   MANIFEST_FILES,
   PYTHON_PACKAGE_MANAGERS,
@@ -229,6 +230,11 @@ export const manifestManager = (
 ): DependencyManager | undefined => {
   if (isGeneratedWorkflow(file)) return undefined;
   const filename = onboardingFilename(file.path);
+  const normalizedPath = normalizeOnboardingPath(file.path);
+  const isCompose = DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.COMPOSE].some(
+    (name) => name === normalizedPath,
+  );
+  if (isCompose) return LANGUAGES.COMPOSE;
   const python = pythonManager(file, files);
   if (python) return python;
   if (filename === MANIFEST_FILES.GO_MOD) return LANGUAGES.GO;

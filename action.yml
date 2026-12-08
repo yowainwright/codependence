@@ -74,7 +74,7 @@ inputs:
     description: "Allowed update level: patch, minor, or major"
     required: false
   language:
-    description: "Target language: nodejs (stable), or experimental go, python, rust, circleci, docker, github-actions, helm, kubernetes, kustomize, terraform"
+    description: "Target language: nodejs (stable), or experimental go, python, rust, circleci, compose, docker, github-actions, helm, kubernetes, kustomize, terraform"
     required: false
   fail-on-outdated:
     description: "Fail the action if dependencies are outdated (true/false)"
@@ -166,7 +166,7 @@ runs:
             bun|npm|pnpm|yarn|go|rust|uv|pip|pipenv|poetry|conda)
               versioned+=("$target")
               ;;
-            circleci|docker|github-actions|helm|kubernetes|kustomize|terraform)
+            circleci|compose|docker|github-actions|helm|kubernetes|kustomize|terraform)
               ;;
             *)
               echo "::error::Unsupported Action target: $target"

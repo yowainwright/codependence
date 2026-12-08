@@ -7,11 +7,38 @@ import {
   isOnboardingSourcePath,
   onboardingSourceFileNeedsContent,
   parseOnboardingRepository,
+  renderOnboardingConfig,
   scanOnboardingRepository,
 } from "../../../../src/cli/init";
 import { onboardingFilename } from "../../../../src/cli/init/utils";
 import { validateConfig } from "../../../../src/config";
 import type { OnboardingFetcher, OnboardingFetchResponse } from "../../../../src/cli/init";
+import type { OnboardingProject } from "../../../../src/cli/init/types";
+import type { DependencyManager } from "../../../../src/types";
+
+test("rejects an unregistered manager before generating onboarding policy", () => {
+  const manager = "unregistered" as DependencyManager;
+  const project: OnboardingProject = {
+    workspace: false,
+    manifests: [{ path: "custom.txt", name: "custom", manager }],
+    dependencies: [],
+  };
+  const answers = { mode: "verbose", selectedDependencies: [], enforcement: "local" } as const;
+  assertThrows(() => renderOnboardingConfig(project, answers), "Missing provider registration");
+});
+
+test("onboarding preserves workflow and Kubernetes precedence for Compose basenames", () => {
+  const files = [
+    { path: ".github/workflows/compose.yml", content: "steps:\n  - uses: actions/checkout@v5\n" },
+    { path: "k8s/compose.yaml", content: "image: nginx:1\n" },
+  ];
+  const project = analyzeOnboardingProject(files);
+  assert.deepStrictEqual(
+    project.manifests.map(({ manager }) => manager),
+    ["github-actions", "kubernetes"],
+  );
+  assert.strictEqual(isOnboardingSourcePath("examples/compose.yml"), false);
+});
 
 const configuresSupportedManifestsWithoutPackageJsonExpected = [
   { path: "services/api/go.mod", content: "module example.com/api\n" },
@@ -36,6 +63,12 @@ const packageFile = (path: string, value: Record<string, unknown>) => ({
 const questionMark = String.fromCharCode(63);
 
 const ecosystemManifests = [
+  {
+    path: "compose.yaml",
+    manager: "compose",
+    dependency: "nginx",
+    content: "services:\n  web:\n    image: nginx:1.27\n",
+  },
   {
     path: "requirements.txt",
     manager: "pip",
