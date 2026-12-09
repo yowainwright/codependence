@@ -16,6 +16,7 @@ import {
   NodeJSProvider,
   PythonProvider,
   RustProvider,
+  RubyProvider,
   TerraformProvider,
   detectNodePackageManager,
   detectPrimaryLanguage,
@@ -39,6 +40,7 @@ import {
   validatePackageName,
 } from "./utils";
 import { exec } from "../utils/process";
+import { rubyLockfilePath } from "../providers/ruby/utils";
 import { getPathInfo, glob } from "../utils/fs";
 import { logger } from "../observability";
 import { Prompt } from "../dx";
@@ -209,7 +211,10 @@ export const constructDepsToUpdateList = (
   if (!Object.keys(dep).length) return [];
 
   const normalizedDependencies = Object.entries(dep).map(([name, version]) => {
-    const { exactVersion, bumpCharacter, bumpVersion } = constructVersionTypes(version);
+    const { exactVersion, bumpCharacter, bumpVersion } = constructVersionTypes(
+      version,
+      versionStrategy,
+    );
     return { name, exactVersion, bumpCharacter, bumpVersion };
   });
   const updatableDependencies = normalizedDependencies.filter(
@@ -223,8 +228,8 @@ export const constructDepsToUpdateList = (
   return updatableDependencies.map(({ name, bumpVersion, bumpCharacter }) => ({
     name,
     actual: bumpVersion,
-    exact: constructVersionTypes(versionMap[name]).exactVersion,
-    expected: constructExpectedVersion(bumpCharacter, versionMap[name]),
+    exact: constructVersionTypes(versionMap[name], versionStrategy).exactVersion,
+    expected: constructExpectedVersion(bumpCharacter, versionMap[name], versionStrategy),
   }));
 };
 
@@ -472,11 +477,18 @@ const isUpdatableDep = (
   const { level, versionStrategy } = options;
   const latestVersion = versionMap[name];
   if (!latestVersion) return false;
-  const normalizedLatestVersion = constructVersionTypes(latestVersion).exactVersion;
-  const hasExplicitLatestSpec = isExplicitTargetSpec(latestVersion);
+  const normalizedLatestVersion = constructVersionTypes(
+    latestVersion,
+    versionStrategy,
+  ).exactVersion;
+  const hasExplicitLatestSpec = isExplicitTargetSpec(latestVersion, versionStrategy);
   let isDifferent = exactVersion !== normalizedLatestVersion;
   if (hasExplicitLatestSpec) {
     isDifferent = currentVersion !== latestVersion;
+  }
+  if (versionStrategy === "ruby") {
+    const expected = constructExpectedVersion(currentVersion, latestVersion, versionStrategy);
+    isDifferent = expected !== currentVersion;
   }
   const isAllowed = isWithinLevel(exactVersion, normalizedLatestVersion, level, versionStrategy);
   return isDifferent && isAllowed;
@@ -830,6 +842,7 @@ const inferLanguageFromFile = (file: string): SupportedLanguage | null => {
   if (DEFAULT_FILE_MATCHERS[LANGUAGES.COMPOSE].includes(normalizedFile)) return LANGUAGES.COMPOSE;
   if (manifestName === MANIFEST_FILES.GO_MOD) return LANGUAGES.GO;
   if (manifestName === MANIFEST_FILES.CARGO_TOML) return LANGUAGES.RUST;
+  if (DEFAULT_FILE_MATCHERS[LANGUAGES.RUBY].includes(manifestName)) return LANGUAGES.RUBY;
   if (manifestName === MANIFEST_FILES.DOCKERFILE) return LANGUAGES.DOCKER;
   if (manifestName === MANIFEST_FILES.HELM_CHART) return LANGUAGES.HELM;
   if (manifestName === MANIFEST_FILES.HELM_VALUES_YAML) return LANGUAGES.HELM;
@@ -926,6 +939,7 @@ const assertStandardLockfile = (loadedManifest: LoadedManifest, rootDir: string)
 };
 
 const standardLockfilePaths = (loadedManifest: LoadedManifest, rootDir: string): string[] => {
+  if (loadedManifest.language === LANGUAGES.RUBY) return [rubyLockfilePath(loadedManifest.path)];
   const lockfiles = STANDARD_LOCKFILES[loadedManifest.packageManager] ?? [];
   const directories = new Set([rootDir, dirname(loadedManifest.path)]);
   const rootPaths = lockfiles.map((file) => resolve(rootDir, file));
@@ -1022,6 +1036,8 @@ const createProvider = (
         packageManager,
       };
     }
+    case LANGUAGES.RUBY:
+      return { provider: new RubyProvider(filePath, providerOptions), packageManager: "bundler" };
     default: {
       const Provider = infrastructureProviders()[language];
       return { provider: new Provider(), packageManager: language };
@@ -1072,6 +1088,7 @@ const resolveProviderVersion = async (
   manifests: LoadedManifest[],
   packageName: string,
 ): Promise<string | VersionResolution> => {
+  if (language === LANGUAGES.RUBY) return resolveRubyVersion(provider, manifests, packageName);
   const currentRefs = currentVersionRefsFor(manifests, packageName);
   const currentVersions = Object.keys(currentRefs);
   const hasActionRefs = language === LANGUAGES.GITHUB_ACTIONS && currentVersions.length > 0;
@@ -1087,13 +1104,56 @@ const resolveProviderVersion = async (
   return { version, resolvedVersions };
 };
 
+const resolveRubyVersion = async (
+  fallback: DependencyProvider,
+  manifests: LoadedManifest[],
+  name: string,
+): Promise<string | VersionResolution> => {
+  const rubyManifests = manifests.filter(({ language }) => language === LANGUAGES.RUBY);
+  const owners = rubyManifests.flatMap((manifest) => rubyVersionOwners(manifest, name));
+  if (owners.length === 0) return fallback.getLatestVersion(name);
+  const resolutions = new Map<string, string>();
+  for (const { current, provider } of owners) {
+    const latest = await provider.getLatestVersion(name, current);
+    const previous = resolutions.get(current);
+    const hasConflict = previous !== undefined && previous !== latest;
+    if (hasConflict)
+      throw new Error(
+        `Conflicting Bundler sources for ${name}@${current}; configure separate targets for these Gemfiles.`,
+      );
+    resolutions.set(current, latest);
+  }
+  const version = resolutions.get(owners[0].current) || "";
+  if (owners.length === 1) return version;
+  const resolvedVersions = Object.fromEntries(resolutions);
+  return { version, resolvedVersions };
+};
+
+const rubyVersionOwners = (
+  loaded: LoadedManifest,
+  name: string,
+): Array<{ current: string; provider: DependencyProvider }> => {
+  const { manifest, provider } = loaded;
+  const versions = manifestVersionsFor(manifest, name);
+  return versions.map((current) => ({ current, provider }));
+};
+
 const resolutionCachePrefix = (
   manifests: LoadedManifest[],
   language: SupportedLanguage,
   packageManager: DependencyManager,
 ): string => {
-  const base = `${language}:${packageManager}`;
-  const usesCurrentRefs = language === LANGUAGES.DOCKER || language === LANGUAGES.GITHUB_ACTIONS;
+  const sourceContext =
+    language === LANGUAGES.RUBY
+      ? manifests
+          .map(({ path }) => path)
+          .sort()
+          .join("|")
+      : "";
+  const managerContext = `${language}:${packageManager}`;
+  const base = sourceContext ? `${managerContext}:${sourceContext}` : managerContext;
+  const usesTaggedRefs = language === LANGUAGES.DOCKER || language === LANGUAGES.GITHUB_ACTIONS;
+  const usesCurrentRefs = usesTaggedRefs || language === LANGUAGES.RUBY;
   if (!usesCurrentRefs) return base;
 
   const names = collectAllDepNamesFromManifests(manifests).sort();
@@ -1719,8 +1779,11 @@ const manifestVersionsFor = (manifest: DependencyManifest, packageName: string):
   const recordedVersions = manifest.dependencyVersions?.[packageName];
   if (recordedVersions) return recordedVersions.slice();
 
-  const version = manifest.dependencies[packageName];
-  return version ? [version] : [];
+  const versions = DEP_SECTIONS.flatMap((section) => {
+    const version = manifest[section]?.[packageName];
+    return version ? [version] : [];
+  });
+  return Array.from(new Set(versions));
 };
 
 const selectedVersionResolutions = (

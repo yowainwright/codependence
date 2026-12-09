@@ -37,6 +37,10 @@ describe("binary host", () => {
     assert.deepStrictEqual(result, { stdout: "1.2.3", stderr: "warning" });
     assertCalledWith(exec, "npm", ["view"], "/repo");
     assert.strictEqual(host.runBinaryExecFileSync("go", ["mod", "tidy"], "/repo"), true);
+    assert.deepStrictEqual(host.readBinaryExecFileSync("ruby", ["-v"], "/repo"), {
+      stdout: "done",
+      stderr: "",
+    });
     assertCalledWith(execSync, "go", ["mod", "tidy"], "/repo");
     assert.strictEqual(await host.askBinaryHost("Continue?"), "yes");
   });

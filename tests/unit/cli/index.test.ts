@@ -2493,6 +2493,26 @@ describe("GitHub Actions initializer", () => {
     loadConfigMock.mock.mockImplementation(config.loadConfig);
   });
 
+  [{ rootDir: "api" }, { files: ["api/Gemfile"] }].forEach((scope) => {
+    test(`Ruby setup follows the configured manifest scope ${JSON.stringify(scope)}`, () => {
+      const rootDir = fs.mkdtempSync(join(tmpdir(), "codependence-actions-ruby-"));
+      fs.mkdirSync(join(rootDir, "api"));
+      fs.writeFileSync(join(rootDir, "api/Gemfile"), 'gem "rack", "3.0.0"\n');
+      fs.writeFileSync(join(rootDir, "api/.ruby-version"), "3.3.10\n");
+      const targets = [{ manager: "bundler", ...scope }];
+      fs.writeFileSync(join(rootDir, ".codependencerc"), JSON.stringify({ targets }));
+      try {
+        initGitHubActions({ rootDir, versions: ["bundler=2.6.9"] });
+        const workflow = readWorkflow(rootDir, "ruby");
+        assert.match(workflow, /ruby-working-directory: 'api'/);
+        assert.doesNotMatch(workflow, /\n\s+rootDir:/);
+        assert.match(workflow, /bundle lock/);
+      } finally {
+        fs.rmSync(rootDir, { recursive: true, force: true });
+      }
+    });
+  });
+
   test("splits a legacy generated combined infrastructure workflow for Docker", () => {
     const rootDir = createDockerActionsProject();
     const legacyPath = join(rootDir, ".github/workflows/codependence-infrastructure.yml");

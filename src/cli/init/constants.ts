@@ -21,6 +21,10 @@ export const ONBOARDING_RECURSIVE_SOURCE_FILES = [
   "environment.yaml",
   "go.mod",
   "Cargo.toml",
+  "Gemfile",
+  "gems.rb",
+  "Gemfile.lock",
+  "gems.locked",
   "uv.lock",
 ];
 

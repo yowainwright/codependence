@@ -29,6 +29,11 @@ jobs:
         with:
           registry-url: "https://registry.npmjs.org"
 
+      - name: Setup Ruby for native provider tests
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
+        with:
+          ruby-version: "3.3.10"
+
       - name: Setup project linters
         uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
