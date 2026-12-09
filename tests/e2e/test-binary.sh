@@ -23,12 +23,12 @@ test_standalone_binary() {
 
 main() {
   nub run build:bin
-
   test_standalone_binary
-
   CODEPENDENCE_E2E_BINARY="$BIN" nub "$ROOT_DIR/scripts/run/index.ts" \
     "$ROOT_DIR/tests/integration/config-discovery.test.ts" \
+    "$ROOT_DIR/tests/integration/compose-discovery.test.ts" \
     "$ROOT_DIR/tests/integration/github-actions-discovery.test.ts" \
+    "$ROOT_DIR/tests/integration/ruby-discovery.test.ts" \
     "$ROOT_DIR/tests/integration/yaml-line-endings.test.ts"
 
   CODEPENDENCE_E2E_BINARY="$BIN" "$SCRIPT_DIR/test-binary-runtime.sh"

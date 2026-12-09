@@ -13,6 +13,9 @@ Use the **Manager** value for `manager` in `.codependencerc`. Node.js support is
 | Python | `pip`, `pipenv`, `poetry`, `uv`, `conda` | `requirements.txt`, `Pipfile`, `pyproject.toml`, `environment.yml` |
 | Go | `go` | `go.mod` |
 | Rust (Cargo) | `rust` | `Cargo.toml` |
+| Ruby (Bundler) | `bundler` | `Gemfile`, `gems.rb` |
+
+Bundler requires Ruby 3.3+ and Bundler on `PATH`. Updates regenerate `Gemfile.lock` or `gems.locked` unless `lockfile: false` is configured.
 
 ## Other supported files
 
@@ -21,6 +24,7 @@ These entries update image, action, chart, provider, or module references rather
 | Tool or file | Manager | What Codependence updates |
 | --- | --- | --- |
 | Docker | `docker` | Base image references in a `Dockerfile` |
+| Compose | `compose` | Explicit service image tags in `compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml` |
 | GitHub Actions | `github-actions` | Action references in workflow YAML, including commit SHAs |
 | CircleCI | `circleci` | Orb versions and executor images in `.circleci/config.yml` or `.circleci/config.yaml` |
 | Helm | `helm` | Chart dependencies in `Chart.yaml` and images in values files |
@@ -28,7 +32,9 @@ These entries update image, action, chart, provider, or module references rather
 | Kustomize | `kustomize` | Image versions in `kustomization.yaml` or `kustomization.yml` |
 | Terraform | `terraform` | Provider and module versions in `.tf` files |
 
-CircleCI, Helm, Kubernetes, Kustomize, and Terraform require explicit version objects in `verbose` mode. For a project with multiple managers, [see the pnpm and Go recipe](/docs/recipes/#check-a-web-app-and-a-go-service).
+CircleCI, Compose, Helm, Kubernetes, Kustomize, and Terraform require explicit version objects in `verbose` mode. For a project with multiple managers, [see the pnpm and Go recipe](/docs/recipes/#check-a-web-app-and-a-go-service).
+
+Compose updates direct `services.*.image` tags in block mappings with unquoted keys. Interpolation, aliases, and digests are unsupported.
 
 ## Update examples
 
@@ -140,4 +146,4 @@ If you commit `Cargo.lock`, run `cargo update -p serde` and review the lockfile 
 
 - Scan a directory of repositories for dependency drift.
 - Update toolchain files such as `.nvmrc`, `.node-version`, `.tool-versions`, and `.mise.toml`.
-- Update Compose service images and other CI runtime versions.
+- Update other CI runtime versions.

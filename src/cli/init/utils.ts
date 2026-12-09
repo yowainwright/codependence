@@ -239,6 +239,8 @@ export const manifestManager = (
   if (python) return python;
   if (filename === MANIFEST_FILES.GO_MOD) return LANGUAGES.GO;
   if (filename === MANIFEST_FILES.CARGO_TOML) return LANGUAGES.RUST;
+  const isGemfile = filename === MANIFEST_FILES.GEMFILE || filename === MANIFEST_FILES.GEMS_RB;
+  if (isGemfile) return "bundler";
   if (filename === MANIFEST_FILES.DOCKERFILE) return LANGUAGES.DOCKER;
   if (filename.startsWith("Dockerfile.")) return LANGUAGES.DOCKER;
   if (isCircleCIManifest(file.path)) return LANGUAGES.CIRCLECI;
@@ -262,6 +264,7 @@ export const defaultManagerCommand = (manager: DependencyManager): string => {
   if (manager === PYTHON_PACKAGE_MANAGERS.PIPENV) return "pipenv lock";
   if (manager === LANGUAGES.GO) return "go mod tidy";
   if (manager === LANGUAGES.RUST) return "cargo generate-lockfile";
+  if (manager === "bundler") return "bundle lock";
   return "git diff --check";
 };
 
@@ -274,6 +277,7 @@ export const commandForRoot = (command: string, rootDir = "."): string => {
 export const renderWorkflow = (options: RenderWorkflowOptions): string => {
   const targetInput = yamlListInput("targets", options.managers);
   const toolVersions = versionInput(options.managers, options.versions);
+  const rubyDirectory = rubyDirectoryInput(options.rubyDirectories ?? []);
   const command = yamlString(options.postUpdateCommand);
   const secretExpression = ["$", `{{ secrets.${options.tokenSecret} }}`].join("");
 
@@ -298,7 +302,7 @@ jobs:
 
       - uses: ${ACTION_REF}
         with:
-${targetInput}${toolVersions}
+${targetInput}${toolVersions}${rubyDirectory}
           pull-request: true
           token: ${secretExpression}
           post-update-command: ${command}
@@ -311,6 +315,7 @@ export const areaForManager = (manager: DependencyManager): WorkflowArea => {
   if (isPython) return "python";
   if (manager === LANGUAGES.GO) return "go";
   if (manager === LANGUAGES.RUST) return "rust";
+  if (manager === "bundler") return "ruby";
   if (manager === LANGUAGES.DOCKER) return "docker";
   return "infrastructure";
 };
@@ -620,6 +625,15 @@ const repositoryApiPath = ({ owner, name }: OnboardingRepository): string => {
 const shellString = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 const yamlString = (value: string): string => `'${value.replaceAll("'", "''")}'`;
+
+const rubyDirectoryInput = (directories: string[]): string => {
+  const roots = Array.from(new Set(directories));
+  if (roots.length === 0) return "";
+  if (roots.length > 1)
+    throw new Error("Bundler targets in multiple directories require separate Ruby workflows");
+  const input = `\n          ruby-working-directory: ${yamlString(roots[0])}`;
+  return input;
+};
 
 const versionInput = (
   managers: DependencyManager[],

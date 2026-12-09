@@ -92,6 +92,7 @@ export const detectLanguage = (rootDir: string): LanguageDetectionResult[] =>
   detectNodeManifests(rootDir).concat(
     detectGoManifests(rootDir),
     detectRustManifests(rootDir),
+    detectRubyManifests(rootDir),
     detectDockerManifests(rootDir),
     detectCircleCIManifests(rootDir),
     detectGithubActionsManifests(rootDir),
@@ -109,6 +110,14 @@ const detectComposeManifests = (rootDir: string): LanguageDetectionResult[] => {
   );
   if (manifestFiles.length === 0) return [];
   return [{ language: LANGUAGES.COMPOSE, packageManager: LANGUAGES.COMPOSE, manifestFiles }];
+};
+
+const detectRubyManifests = (rootDir: string): LanguageDetectionResult[] => {
+  const manifestFiles = DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.RUBY].filter((file) =>
+    existsSync(join(rootDir, file)),
+  );
+  if (manifestFiles.length === 0) return [];
+  return [{ language: LANGUAGES.RUBY, packageManager: "bundler", manifestFiles }];
 };
 
 const hasAnyFile = (rootDir: string, files: readonly string[]): boolean =>

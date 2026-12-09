@@ -972,7 +972,7 @@ Limits the action to configured manager targets. Versioned targets need an exact
 
 #### `version`
 
-> Type: **`string | Record<"bun" | "npm" | "pnpm" | "yarn" | "go" | "rust" | "uv" | "pip" | "pipenv" | "poetry" | "conda", string>`**
+> Type: **`string | Record<"bun" | "bundler" | "npm" | "pnpm" | "yarn" | "go" | "rust" | "uv" | "pip" | "pipenv" | "poetry" | "conda", string>`**
 > Default: inferred for Node package managers when possible
 
 Pins the tool version installed before Codependence runs. Use one exact version for one versioned target, or `manager=version` entries for multiple targets.
@@ -1312,6 +1312,36 @@ Use the `manager` value for each entry in `.codependencerc`. Package managers up
 | Python | [pip](https://pip.pypa.io/), [Pipenv](https://pipenv.pypa.io/) (`pipenv`), [Poetry](https://python-poetry.org/) (`poetry`), [uv](https://docs.astral.sh/uv/), [Conda](https://conda.org/) (`conda`) | `requirements.txt`, `Pipfile`, `pyproject.toml`, `environment.yml` | Experimental |
 | [Go](https://go.dev/) | `go` | `go.mod` | Experimental |
 | [Rust (Cargo)](https://doc.rust-lang.org/cargo/) | `rust` | `Cargo.toml` | Experimental |
+| [Ruby (Bundler)](https://bundler.io/) | `bundler` | `Gemfile`, `gems.rb` | Experimental |
+
+Bundler requires Ruby 3.3+ and Bundler on `PATH`. It uses native Bundler evaluation,
+configured gem sources and credentials, Ruby requirement semantics, and Prism syntax
+locations when editing Gemfiles. When a lockfile exists, checks use its resolved
+versions. Updates regenerate `Gemfile.lock` or `gems.locked` with `bundle lock`, without
+installing gems; a failed resolution restores the original manifests and lockfile.
+
+```json
+{
+  "targets": [
+    { "manager": "bundler", "mode": "precise" }
+  ]
+}
+```
+
+Use `--language ruby` for a one-off check. Set `lockfile: false` for manifest-only
+updates. Local checks evaluate the project's Gemfile as Bundler does; remote
+onboarding reads syntax without executing Ruby. Computed declarations that cannot
+be safely rewritten produce an error before any files change.
+Static onboarding reports when computed gem names, `eval_gemfile`, or `gemspec`
+need local Bundler evaluation. For multiple Gemfiles with conflicting versions
+from different sources, configure separate targets so each policy retains its source.
+
+For generated Actions, `--version bundler=2.6.9` pins Bundler. Declare Ruby 3.3+
+in the target's `.ruby-version`, `.tool-versions`, or `mise.toml`; `ruby/setup-ruby`
+reads that file. Its default working directory follows the Action's `rootDir` input.
+Generated workflows set `ruby-working-directory` to the Gemfile directory without
+overriding the dependency policy. Bundler targets in different directories require
+separate generated workflows.
 
 Python requirements updates preserve comments, markers, hashes, and include directives. Unversioned and URL-based requirements are left unchanged. After updating manifests, regenerate ecosystem lockfiles with their native package managers.
 

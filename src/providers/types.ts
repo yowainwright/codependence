@@ -25,7 +25,7 @@ export interface DependencyManifest {
   optionalDependencies?: Record<string, string>;
 }
 
-export type VersionStrategy = "semver" | "exact";
+export type VersionStrategy = "semver" | "exact" | "ruby";
 
 export interface ProviderCapabilities {
   readonly supportsLatestResolution: boolean;

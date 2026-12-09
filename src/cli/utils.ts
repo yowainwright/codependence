@@ -60,6 +60,15 @@ export const runBinaryExecFileSync = (command: string, args: string[], cwd: stri
   return true;
 };
 
+export const readBinaryExecFileSync = (
+  command: string,
+  args: string[],
+  cwd: string,
+): { stdout: string; stderr: string } | undefined => {
+  if (!binaryHost) return undefined;
+  return parseHostResult(binaryHost.execSync(command, args, cwd));
+};
+
 export const askBinaryHost = (message: string): Promise<string> | undefined =>
   binaryHost?.question(message);
 

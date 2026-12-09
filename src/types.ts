@@ -2,7 +2,7 @@ import type { BUILTIN_MANAGERS, LANGUAGES } from "./providers/constants.js";
 import type { INIT_TYPES } from "./constants.js";
 import configurationSchema from "./config/schema.json" with { type: "json" };
 
-type VersionStrategy = "semver" | "exact";
+type VersionStrategy = "semver" | "exact" | "ruby";
 
 export type CodeDependenciesItem = string | Record<string, string>;
 export type CodeDependencies = Array<CodeDependenciesItem>;

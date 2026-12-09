@@ -28,6 +28,7 @@ export const ENVIRONMENT_VERSION_PATTERN = `^${MANAGER_PLACEHOLDER}=(\\S+)\\s*$`
 
 export const NODE_MANAGERS = new Set<DependencyManager>(Object.values(NODE_PACKAGE_MANAGERS));
 const ACTION_MANAGER_NAMES = Array.from(NODE_MANAGERS).concat([
+  "bundler",
   LANGUAGES.COMPOSE,
   PYTHON_PACKAGE_MANAGERS.PIP,
   PYTHON_PACKAGE_MANAGERS.PIPENV,
@@ -46,6 +47,7 @@ const ACTION_MANAGER_NAMES = Array.from(NODE_MANAGERS).concat([
 ]);
 export const ACTION_MANAGERS = new Set<DependencyManager>(ACTION_MANAGER_NAMES);
 const VERSIONED_MANAGER_NAMES = Array.from(NODE_MANAGERS).concat([
+  "bundler",
   PYTHON_PACKAGE_MANAGERS.PIP,
   PYTHON_PACKAGE_MANAGERS.PIPENV,
   PYTHON_PACKAGE_MANAGERS.POETRY,
@@ -61,6 +63,7 @@ export const WORKFLOW_AREAS: WorkflowArea[] = [
   "python",
   "go",
   "rust",
+  "ruby",
   "docker",
   "infrastructure",
 ];
@@ -70,6 +73,7 @@ export const WORKFLOW_LABELS: Record<WorkflowArea, string> = {
   python: "Python",
   go: "Go",
   rust: "Rust",
+  ruby: "Ruby",
   docker: "Docker",
   infrastructure: "Infrastructure",
 };
@@ -158,7 +162,7 @@ Options:
   -y, --yarnConfig                  Enable yarn config support
   --level <level>                   Update level: patch, minor, or major (default: major)
   -m, --mode <mode>                verbose: only listed packages; precise: all except listed
-  -l, --language <lang>            Target language (nodejs, go, python, rust, circleci, docker, github-actions, helm, kubernetes, kustomize, terraform)
+  -l, --language <lang>            Target language (nodejs, go, python, rust, ruby, circleci, docker, github-actions, helm, kubernetes, kustomize, terraform)
   -h, --help                        Show this help message
   --dryRun                          Show what would change without modifying files
   --interactive                     Choose which packages to update interactively

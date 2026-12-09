@@ -229,6 +229,64 @@ jobs:
       - name: Check missing lockfile result
         run: test "${{ steps.missing-lockfile.outcome }}" = "failure"
 
+  test-ruby-check:
+    name: Test Nested Ruby Update
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      FIXTURE_ROOT: tmp/action-ruby
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+
+      - name: Setup nested Ruby fixture
+        run: |
+          mkdir -p "$FIXTURE_ROOT/api"
+          printf '3.3.10\n' > "$FIXTURE_ROOT/api/.ruby-version"
+          cat > "$FIXTURE_ROOT/api/Gemfile" <<'EOF'
+          source "file:///unused-codependence-source"
+          gem "rack", "3.0.0"
+          EOF
+          cat > "$FIXTURE_ROOT/.codependencerc" <<'EOF'
+          {
+            "config": {
+              "api": {
+                "path": "api/Gemfile",
+                "manager": "bundler",
+                "codependencies": [{"rack":"3.1.0"}],
+                "mode": "verbose",
+                "lockfile": false
+              }
+            }
+          }
+          EOF
+
+      - name: Run Codependence Action for Ruby
+        id: codependence
+        uses: ./
+        with:
+          config: ${{ env.FIXTURE_ROOT }}/.codependencerc
+          targets: bundler
+          version: 2.6.9
+          ruby-working-directory: ${{ env.FIXTURE_ROOT }}/api
+          update: true
+          fail-on-outdated: true
+
+      - name: Verify nested Ruby setup and update
+        run: |
+          ruby --version | grep -q '^ruby 3.3.10 '
+          bundle --version | grep -q '^Bundler version 2.6.9$'
+          test "${{ steps.codependence.outputs.outdated }}" = "false"
+          grep -Fxq 'gem "rack", "3.1.0"' "$FIXTURE_ROOT/api/Gemfile"
+          test ! -e "$FIXTURE_ROOT/api/Gemfile.lock"
+
   test-rust-check:
     name: Test Rust Check
     needs: build
@@ -462,6 +520,7 @@ jobs:
         test-node-outdated,
         test-python-check,
         test-go-check,
+        test-ruby-check,
         test-rust-check,
         test-uv-check,
         test-docker-check,
@@ -476,6 +535,7 @@ jobs:
              [ "${{ needs.test-node-outdated.result }}" != "success" ] || \
              [ "${{ needs.test-python-check.result }}" != "success" ] || \
              [ "${{ needs.test-go-check.result }}" != "success" ] || \
+             [ "${{ needs.test-ruby-check.result }}" != "success" ] || \
              [ "${{ needs.test-rust-check.result }}" != "success" ] || \
              [ "${{ needs.test-uv-check.result }}" != "success" ] || \
              [ "${{ needs.test-docker-check.result }}" != "success" ] || \
