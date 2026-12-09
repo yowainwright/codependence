@@ -16,6 +16,7 @@ export const LANGUAGES = {
   KUSTOMIZE: "kustomize",
   NODEJS: "nodejs",
   PYTHON: "python",
+  RUBY: "ruby",
   RUST: "rust",
   TERRAFORM: "terraform",
 } as const;
@@ -54,6 +55,10 @@ export const MANIFEST_FILES = {
   GITHUB_WORKFLOW_YML: ".github/workflows/*.yml",
   GO_MOD: "go.mod",
   GO_SUM: "go.sum",
+  GEMFILE: "Gemfile",
+  GEMFILE_LOCK: "Gemfile.lock",
+  GEMS_RB: "gems.rb",
+  GEMS_LOCKED: "gems.locked",
   HELM_CHART: "Chart.yaml",
   HELM_VALUES_YAML: "values.yaml",
   HELM_VALUES_YML: "values.yml",
@@ -148,10 +153,17 @@ export const DEFAULT_LANGUAGE_MANIFESTS = {
   [LANGUAGES.GO]: [MANIFEST_FILES.GO_MOD],
   [LANGUAGES.PYTHON]: PYTHON_MANIFEST_FILES,
   [LANGUAGES.RUST]: [MANIFEST_FILES.CARGO_TOML, "**/Cargo.toml"],
+  [LANGUAGES.RUBY]: [MANIFEST_FILES.GEMFILE, MANIFEST_FILES.GEMS_RB],
   [LANGUAGES.TERRAFORM]: [MANIFEST_FILES.TERRAFORM, "**/*.tf"],
 } as const;
 
 export const BUILTIN_MANAGERS = {
+  bundler: {
+    provider: LANGUAGES.RUBY,
+    defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.RUBY],
+    lockfileRequired: true,
+    lockfiles: [MANIFEST_FILES.GEMFILE_LOCK, MANIFEST_FILES.GEMS_LOCKED],
+  },
   [LANGUAGES.COMPOSE]: {
     provider: LANGUAGES.COMPOSE,
     defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.COMPOSE],

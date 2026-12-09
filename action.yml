@@ -21,6 +21,9 @@ inputs:
   version:
     description: "Exact tool version override; Node package manager versions can be inferred from package.json when omitted"
     required: false
+  ruby-working-directory:
+    description: "Directory containing Ruby version settings for ruby/setup-ruby; defaults to rootDir"
+    required: false
   lockfile:
     description: "Require lockfiles for selected targets (true/false)"
     required: false
@@ -74,7 +77,7 @@ inputs:
     description: "Allowed update level: patch, minor, or major"
     required: false
   language:
-    description: "Target language: nodejs (stable), or experimental go, python, rust, circleci, compose, docker, github-actions, helm, kubernetes, kustomize, terraform"
+    description: "Target language: nodejs (stable), or experimental go, python, rust, ruby, circleci, compose, docker, github-actions, helm, kubernetes, kustomize, terraform"
     required: false
   fail-on-outdated:
     description: "Fail the action if dependencies are outdated (true/false)"
@@ -142,7 +145,7 @@ runs:
           node "$action_path/scripts/ci/tool-versions.js" package-manager-version "$manager" "$INPUT_ROOT_DIR"
         }
 
-        for manager in bun conda go npm pip pipenv pnpm poetry rust uv yarn; do
+        for manager in bun bundler conda go npm pip pipenv pnpm poetry rust uv yarn; do
           echo "$manager-version=" >> "$GITHUB_OUTPUT"
         done
 
@@ -163,7 +166,7 @@ runs:
           fi
 
           case "$target" in
-            bun|npm|pnpm|yarn|go|rust|uv|pip|pipenv|poetry|conda)
+            bun|bundler|npm|pnpm|yarn|go|rust|uv|pip|pipenv|poetry|conda)
               versioned+=("$target")
               ;;
             circleci|compose|docker|github-actions|helm|kubernetes|kustomize|terraform)
@@ -259,6 +262,13 @@ runs:
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version: ${{ steps.targets.outputs.bun-version }}
+
+    - name: Setup Ruby and Bundler
+      if: steps.targets.outputs.bundler-version != ''
+      uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
+      with:
+        bundler: ${{ steps.targets.outputs.bundler-version }}
+        working-directory: ${{ inputs.ruby-working-directory || inputs.rootDir || '.' }}
 
     - name: Setup Go
       if: steps.targets.outputs.go-version != ''

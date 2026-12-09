@@ -43,6 +43,15 @@ const runActionScript = (name: string, environment: Record<string, string>): str
 
 // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
 describe("composite action", () => {
+  test("prepares Bundler with its exact package manager version", () => {
+    const output = runActionScript("Prepare targets", {
+      INPUT_TARGETS: "bundler",
+      INPUT_VERSION: "bundler=2.6.9",
+      INPUT_ROOT_DIR: ".",
+    });
+    assert.match(output, /bundler-version=2\.6\.9/);
+    assert.match(output, /list=bundler/);
+  });
   test("infers a Node package manager version from package.json", () => {
     const workDir = mkdtempSync(join(tmpdir(), "codependence-action-pnpm-"));
     writeFileSync(

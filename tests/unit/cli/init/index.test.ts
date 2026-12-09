@@ -105,6 +105,18 @@ const ecosystemManifests = [
     dependency: "serde",
     content: '[dependencies]\nserde = "1.0.210"\n',
   },
+  {
+    path: "Gemfile",
+    manager: "bundler",
+    dependency: "rack",
+    content: 'source "https://rubygems.org"\ngem "rack", "~> 3.0"\n',
+  },
+  {
+    path: "gems.rb",
+    manager: "bundler",
+    dependency: "rack",
+    content: 'source "https://rubygems.org"\ngem "rack", "~> 3.0"\n',
+  },
   { path: "Dockerfile", manager: "docker", dependency: "node", content: "FROM node:24-slim\n" },
   {
     path: ".github/workflows/ci.yml",
@@ -403,6 +415,45 @@ test("generates Python workflows with native locking commands and manager versio
   assert.match(setup.artifacts[1].content, /conda=25\.3\.1/);
   assert.match(setup.artifacts[1].content, /pipenv lock/);
   assert.match(setup.artifacts[1].content, /poetry lock/);
+});
+
+test("generates Ruby enforcement with nested setup and the selected Bundler version", () => {
+  const scanned = analyzeOnboardingProject([
+    { path: "api/Gemfile", content: 'gem "rack", "~> 3.0"\n' },
+  ]);
+  const project = { ...scanned, toolVersions: { bundler: "2.6.9" } };
+  const setup = createOnboardingSetup(project, {
+    mode: "precise",
+    selectedDependencies: [],
+    enforcement: "github",
+    repository: { owner: "acme", name: "ruby" },
+  });
+  const config = JSON.parse(setup.artifacts[0].content);
+  assert.deepStrictEqual(validateConfig(config).errors, []);
+  assert.strictEqual(setup.artifacts[1].path, ".github/workflows/codependence-ruby.yml");
+  assert.match(setup.artifacts[1].content, /targets: bundler/);
+  assert.match(setup.artifacts[1].content, /version: 2\.6\.9/);
+  assert.match(setup.artifacts[1].content, /ruby-working-directory: 'api'/);
+  assert.doesNotMatch(setup.artifacts[1].content, /\n\s+rootDir:/);
+  assert.match(setup.artifacts[1].content, /bundle lock/);
+});
+
+test("multiple Ruby runtime directories require separate workflows", () => {
+  const scanned = analyzeOnboardingProject([
+    { path: "api/Gemfile", content: 'gem "rack", "3.0.0"\n' },
+    { path: "jobs/gems.rb", content: 'gem "rack", "3.0.0"\n' },
+  ]);
+  const project = { ...scanned, toolVersions: { bundler: "2.6.9" } };
+  assertThrows(
+    () =>
+      createOnboardingSetup(project, {
+        mode: "precise",
+        selectedDependencies: [],
+        enforcement: "github",
+        repository: { owner: "acme", name: "ruby" },
+      }),
+    "separate Ruby workflows",
+  );
 });
 
 // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.

@@ -1,6 +1,7 @@
 import type { DependencyManifest, VersionStrategy } from "../providers/types";
 import type { Level, VersionDiff, VersionDiffContext, VersionResolution } from "../types";
 import { logger } from "../observability";
+import { rubyExpectedVersion, rubyVersionTypes, rubyWithinLevel } from "../providers/ruby/utils";
 import { DEP_SECTIONS } from "./constants";
 import { SYMBOLS } from "../dx/report/constants";
 import { formatVersionTable, formatVersionTableTitle } from "../dx/output";
@@ -98,18 +99,27 @@ export const requestDeduplicator = new RequestDeduplicator();
 export const constructExpectedVersion = (
   currentBumpCharacter: string,
   targetVersion: string,
+  versionStrategy: VersionStrategy = "semver",
 ): string => {
+  if (versionStrategy === "ruby") return rubyExpectedVersion(currentBumpCharacter, targetVersion);
   const target = constructVersionTypes(targetVersion);
   if (isExplicitTargetSpec(targetVersion)) return target.bumpVersion;
   return `${currentBumpCharacter}${target.exactVersion}`;
 };
 
-export const isExplicitTargetSpec = (version: string): boolean => {
-  const { bumpVersion, exactVersion } = constructVersionTypes(version);
+export const isExplicitTargetSpec = (
+  version: string,
+  strategy: VersionStrategy = "semver",
+): boolean => {
+  const { bumpVersion, exactVersion } = constructVersionTypes(version, strategy);
   return bumpVersion !== exactVersion;
 };
 
-export const constructVersionTypes = (version: string): Record<string, string> => {
+export const constructVersionTypes = (
+  version: string,
+  strategy: VersionStrategy = "semver",
+): Record<string, string> => {
+  if (strategy === "ruby") return rubyVersionTypes(version);
   const prefix = VERSION_PREFIXES.find((candidate) => version.startsWith(candidate));
 
   if (!prefix) return { bumpCharacter: "", bumpVersion: version, exactVersion: version };
@@ -141,6 +151,7 @@ export const isWithinLevel = (
 ): boolean => {
   if (versionStrategy === "exact") return true;
   if (level === "major") return true;
+  if (versionStrategy === "ruby") return rubyWithinLevel(current, latest, level);
 
   const [currentMajor, currentMinor] = parseSemver(current);
   const [latestMajor, latestMinor] = parseSemver(latest);
@@ -323,15 +334,20 @@ const toVersionDiff = (
   context: VersionDiffContext,
 ): VersionDiff => {
   const { codependencies, permissive, level, versionStrategy } = context;
-  const currentVersionTypes = constructVersionTypes(currentVersion);
-  const latestVersionTypes = constructVersionTypes(latestVersion);
+  const currentVersionTypes = constructVersionTypes(currentVersion, versionStrategy);
+  const latestVersionTypes = constructVersionTypes(latestVersion, versionStrategy);
   const withinLevel = isWithinLevel(currentVersion, latestVersion, level, versionStrategy);
   let isDifferent = currentVersionTypes.exactVersion !== latestVersionTypes.exactVersion;
-  if (isExplicitTargetSpec(latestVersion)) {
+  if (isExplicitTargetSpec(latestVersion, versionStrategy)) {
     isDifferent = latestVersion !== currentVersion;
   }
   const isPinned = codependencies.includes(pkgName);
-  const installed = constructExpectedVersion(currentVersionTypes.bumpCharacter, latestVersion);
+  const installed = constructExpectedVersion(
+    currentVersionTypes.bumpCharacter,
+    latestVersion,
+    versionStrategy,
+  );
+  if (versionStrategy === "ruby") isDifferent = installed !== currentVersionTypes.bumpVersion;
   const isPermissiveUpdate = !isPinned && isDifferent && withinLevel;
   const isStandardUpdate = isPinned && isDifferent && withinLevel;
   const willUpdate = permissive ? isPermissiveUpdate : isStandardUpdate;

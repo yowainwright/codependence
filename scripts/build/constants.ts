@@ -109,8 +109,8 @@ const execute = (command: string, args: string[], cwd: string): Promise<string> 
 const executeSync = (command: string, args: string[], cwd: string): string => {
   try {
     const workingDirectory = cwd || process.cwd();
-    execFileSync(command, args, { cwd: workingDirectory, stdio: "ignore" });
-    return hostResult("", "", "");
+    const stdout = execFileSync(command, args, { cwd: workingDirectory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return hostResult(stdout, "", "");
   } catch (error) {
     return hostResult("", "", errorMessage(error));
   }

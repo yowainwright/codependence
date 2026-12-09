@@ -1122,17 +1122,33 @@ const writeWorkflows = (
   },
 ): void => {
   const { versions, commands, secretName } = options;
-  fs.mkdirSync(join(rootDir, ".github", "workflows"), { recursive: true });
-  definitions.forEach((definition) => {
-    const workflow = renderWorkflow(
+  const workflows = definitions.map((definition) => {
+    const rubyDirectories = workflowRubyDirectories(definition, targets, rootDir);
+    const content = renderWorkflow(
       Object.assign({}, definition, {
         postUpdateCommand: postUpdateCommand(definition, targets, commands, rootDir),
+        rubyDirectories,
         tokenSecret: secretName,
         versions,
       }),
     );
-    fs.writeFileSync(workflowPath(rootDir, definition.area), workflow);
+    return { area: definition.area, content };
   });
+  fs.mkdirSync(join(rootDir, ".github", "workflows"), { recursive: true });
+  workflows.forEach(({ area, content }) => {
+    fs.writeFileSync(workflowPath(rootDir, area), content);
+  });
+};
+
+const workflowRubyDirectories = (
+  definition: WorkflowDefinition,
+  targets: CodependenceTarget[],
+  rootDir: string,
+): string[] => {
+  if (!definition.managers.includes("bundler")) return [];
+  const rubyTargets = targets.filter(({ manager }) => manager === "bundler");
+  const directories = rubyTargets.flatMap((target) => commandRootsForTarget(target, rootDir, true));
+  return directories;
 };
 
 const postUpdateCommand = (

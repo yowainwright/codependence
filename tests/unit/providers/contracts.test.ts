@@ -11,6 +11,7 @@ import {
   NodeJSProvider,
   PythonProvider,
   RustProvider,
+  RubyProvider,
   CircleCIProvider,
   HelmProvider,
   KubernetesProvider,
@@ -31,6 +32,7 @@ const providers = (): DependencyProvider[] => [
   new GoProvider({ isTesting: true }),
   new PythonProvider("requirements.txt", "pip", { isTesting: true }),
   new RustProvider({ isTesting: true }),
+  new RubyProvider("Gemfile", { isTesting: true }),
   new DockerProvider(),
   new ComposeProvider(),
   new GitHubActionsProvider(),
@@ -54,7 +56,7 @@ describe("provider contracts", () => {
     providers().forEach((provider) => {
       assert.strictEqual(typeof provider.capabilities.supportsLatestResolution, "boolean");
       assert.strictEqual(typeof provider.capabilities.supportsPreciseMode, "boolean");
-      assert.ok(["semver", "exact"].includes(provider.capabilities.versionStrategy));
+      assert.ok(["semver", "exact", "ruby"].includes(provider.capabilities.versionStrategy));
     });
   });
 
@@ -86,6 +88,7 @@ describe("provider contracts", () => {
       python: ["requirements.txt", "requests==2.32.0\n"],
       go: ["go.mod", "module example.com/api\nrequire example.com/lib v1.2.3\n"],
       rust: ["Cargo.toml", '[dependencies]\nserde = "1.0.210"\n'],
+      ruby: ["Gemfile", 'source "https://rubygems.org"\ngem "rack", "3.0.0"\n'],
       docker: ["Dockerfile", "FROM node:24-slim\n"],
       compose: ["compose.yaml", "services:\n  web:\n    image: nginx:1.27\n"],
       "github-actions": ["ci.yml", "steps:\n  - uses: actions/checkout@v5\n"],

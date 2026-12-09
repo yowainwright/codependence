@@ -47,7 +47,7 @@ export interface ArgumentResult extends ArgumentState {
   nextIndex: number;
 }
 
-export type WorkflowArea = "node" | "python" | "go" | "rust" | "docker" | "infrastructure";
+export type WorkflowArea = "node" | "python" | "go" | "rust" | "ruby" | "docker" | "infrastructure";
 
 export interface WorkflowDefinition {
   area: WorkflowArea;
@@ -68,6 +68,7 @@ export interface InitGitHubActionsOptions {
 
 export interface RenderWorkflowOptions extends WorkflowDefinition {
   postUpdateCommand: string;
+  rubyDirectories?: string[];
   tokenSecret: string;
   versions: Map<DependencyManager, string>;
 }

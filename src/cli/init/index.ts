@@ -243,12 +243,15 @@ export const renderOnboardingWorkflow = (project: OnboardingProject): string => 
   }
   const versions = onboardingVersions(project);
   const postUpdateCommand = onboardingPostUpdateCommand(project);
+  const rubyManifests = project.manifests.filter(({ manager }) => manager === "bundler");
+  const rubyDirectories = rubyManifests.map(({ path }) => onboardingDirectory(path) || ".");
   return renderWorkflow({
     area: "infrastructure",
     label: "dependency",
     managers,
     versions,
     postUpdateCommand,
+    rubyDirectories,
     schedule: ONBOARDING_SCHEDULE,
     tokenSecret: ONBOARDING_SECRET_NAME,
   });
