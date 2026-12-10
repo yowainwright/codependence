@@ -232,7 +232,7 @@ jobs:
   test-ruby-check:
     name: Test Nested Ruby Update
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       FIXTURE_ROOT: tmp/action-ruby
     steps:
