@@ -7,6 +7,7 @@ import {
   CircleCIProvider,
   GitHubActionsProvider,
   HelmProvider,
+  JavaProvider,
   KubernetesProvider,
   KustomizeProvider,
   LANGUAGES,
@@ -18,6 +19,7 @@ import {
   RustProvider,
   RubyProvider,
   TerraformProvider,
+  detectJavaPackageManagerForManifest,
   detectNodePackageManager,
   detectPrimaryLanguage,
   detectPythonPackageManagerForManifest,
@@ -25,6 +27,7 @@ import {
 import type {
   DependencyManifest,
   DependencyProvider,
+  ProviderOptions,
   PythonPackageManager,
   ResolvedDependencyVersions,
   VersionStrategy,
@@ -842,7 +845,8 @@ const inferLanguageFromFile = (file: string): SupportedLanguage | null => {
   if (DEFAULT_FILE_MATCHERS[LANGUAGES.COMPOSE].includes(normalizedFile)) return LANGUAGES.COMPOSE;
   if (manifestName === MANIFEST_FILES.GO_MOD) return LANGUAGES.GO;
   if (manifestName === MANIFEST_FILES.CARGO_TOML) return LANGUAGES.RUST;
-  if (DEFAULT_FILE_MATCHERS[LANGUAGES.RUBY].includes(manifestName)) return LANGUAGES.RUBY;
+  const buildLanguage = inferBuildManifestLanguage(normalizedFile);
+  if (buildLanguage) return buildLanguage;
   if (manifestName === MANIFEST_FILES.DOCKERFILE) return LANGUAGES.DOCKER;
   if (manifestName === MANIFEST_FILES.HELM_CHART) return LANGUAGES.HELM;
   if (manifestName === MANIFEST_FILES.HELM_VALUES_YAML) return LANGUAGES.HELM;
@@ -859,6 +863,14 @@ const inferLanguageFromFile = (file: string): SupportedLanguage | null => {
   }
   if (PYTHON_MANIFEST_NAMES.has(manifestName)) return LANGUAGES.PYTHON;
 
+  return null;
+};
+
+const inferBuildManifestLanguage = (normalizedFile: string): SupportedLanguage | null => {
+  if (DEFAULT_FILE_MATCHERS[LANGUAGES.RUBY].includes(basename(normalizedFile))) {
+    return LANGUAGES.RUBY;
+  }
+  if (detectJavaPackageManagerForManifest(normalizedFile)) return LANGUAGES.JAVA;
   return null;
 };
 
@@ -1009,12 +1021,7 @@ const createProvider = (
   filePath: string,
   options: Pick<CheckFiles, "debug" | "yarnConfig" | "isTesting" | "packageManager" | "lockfile">,
 ): ProviderResolution => {
-  const providerOptions = {
-    debug: options.debug,
-    yarnConfig: options.yarnConfig,
-    isTesting: options.isTesting,
-    regenerateLockfile: options.lockfile ?? true,
-  };
+  const providerOptions = toProviderOptions(options);
 
   switch (language) {
     case LANGUAGES.NODEJS: {
@@ -1038,12 +1045,25 @@ const createProvider = (
     }
     case LANGUAGES.RUBY:
       return { provider: new RubyProvider(filePath, providerOptions), packageManager: "bundler" };
+    case LANGUAGES.JAVA: {
+      const packageManager = resolveJavaManager(filePath, options.packageManager);
+      return { provider: new JavaProvider(providerOptions), packageManager };
+    }
     default: {
       const Provider = infrastructureProviders()[language];
       return { provider: new Provider(), packageManager: language };
     }
   }
 };
+
+const toProviderOptions = (
+  options: Pick<CheckFiles, "debug" | "yarnConfig" | "isTesting" | "lockfile">,
+): ProviderOptions => ({
+  debug: options.debug,
+  yarnConfig: options.yarnConfig,
+  isTesting: options.isTesting,
+  regenerateLockfile: options.lockfile ?? true,
+});
 
 const resolveNodeManager = (
   filePath: string,
@@ -1069,6 +1089,12 @@ const resolvePythonManager = (
   if (isPythonManager) return requestedManager as PythonPackageManager;
 
   return detectPythonPackageManagerForManifest(filePath) as PythonPackageManager;
+};
+
+const resolveJavaManager = (filePath: string, requestedManager?: string): DependencyManager => {
+  const isJavaManager = requestedManager === "maven" || requestedManager === "gradle";
+  if (isJavaManager) return requestedManager;
+  return detectJavaPackageManagerForManifest(filePath) ?? "maven";
 };
 
 const infrastructureProviders = () => ({
@@ -1153,7 +1179,8 @@ const resolutionCachePrefix = (
   const managerContext = `${language}:${packageManager}`;
   const base = sourceContext ? `${managerContext}:${sourceContext}` : managerContext;
   const usesTaggedRefs = language === LANGUAGES.DOCKER || language === LANGUAGES.GITHUB_ACTIONS;
-  const usesCurrentRefs = usesTaggedRefs || language === LANGUAGES.RUBY;
+  const usesVersionFamilies = language === LANGUAGES.RUBY || language === LANGUAGES.JAVA;
+  const usesCurrentRefs = usesTaggedRefs || usesVersionFamilies;
   if (!usesCurrentRefs) return base;
 
   const names = collectAllDepNamesFromManifests(manifests).sort();

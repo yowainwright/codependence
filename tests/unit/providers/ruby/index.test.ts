@@ -10,7 +10,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { RubyProvider } from "../../../../src/providers/ruby";
 import { parseManifest } from "../../../../src/providers/ruby/utils";
 import { checkFiles } from "../../../../src/manifest";
@@ -25,7 +27,8 @@ import {
 
 const root = join(import.meta.dirname, ".tmp-ruby");
 const source = 'source "https://rubygems.org"\n';
-const repository = join(root, "repository");
+const sources = join(tmpdir(), `cdp-ruby-sources-${process.pid}`);
+const repository = join(sources, "repository");
 const gemRepositoryScript = `require "rubygems"; require "zlib"; require "fileutils"; require "json"
 Dir.chdir(ARGV[0]) do
   FileUtils.mkdir_p("quick/Marshal.4.8")
@@ -46,10 +49,14 @@ Dir.chdir(ARGV[0]) do
 end`;
 
 before(() => {
+  mkdirSync(root, { recursive: true });
   mkdirSync(repository, { recursive: true });
   execFileSync("ruby", ["-e", gemRepositoryScript, repository], { stdio: "pipe" });
 });
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => {
+  rmSync(root, { recursive: true, force: true });
+  rmSync(sources, { recursive: true, force: true });
+});
 
 const localProject = (name: string, filename = "Gemfile"): string => {
   const project = join(root, name);
@@ -57,7 +64,7 @@ const localProject = (name: string, filename = "Gemfile"): string => {
   const path = join(project, filename);
   writeFileSync(
     path,
-    `source ${JSON.stringify(`file://${repository}`)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
+    `source ${JSON.stringify(pathToFileURL(repository).href)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
   );
   execFileSync("bundle", ["lock", "--gemfile", path], { stdio: "pipe" });
   return path;
@@ -211,7 +218,7 @@ describe("Ruby requirement policies", () => {
 
 test("Bundler resolves a configured gem source and regenerates its lockfile", async () => {
   const path = localProject("local-source");
-  const broadRequirement = `source ${JSON.stringify(`file://${repository}`)}\ngem "cdp-ruby-fixture", ">= 1.0"\n`;
+  const broadRequirement = `source ${JSON.stringify(pathToFileURL(repository).href)}\ngem "cdp-ruby-fixture", ">= 1.0"\n`;
   writeFileSync(path, broadRequirement);
   const provider = new RubyProvider(path);
   assert.strictEqual(await provider.getLatestVersion("cdp-ruby-fixture", "1.0.0"), "2.0.0");
@@ -386,14 +393,14 @@ test("Ruby cache follows the current prerelease selection context", async () => 
 
 test("multiple Gemfiles resolve development gems through their owning source", async () => {
   localProject("multi/a");
-  const other = join(root, "other-repository");
+  const other = join(sources, "other-repository");
   mkdirSync(other, { recursive: true });
   execFileSync("ruby", ["-e", gemRepositoryScript, other, "cdp-other-fixture"], { stdio: "pipe" });
   const project = join(root, "multi/b");
   mkdirSync(project, { recursive: true });
   writeFileSync(
     join(project, "Gemfile"),
-    `source ${JSON.stringify(`file://${other}`)}\ngroup :test do\n  gem "cdp-other-fixture", "1.0.0"\nend\n`,
+    `source ${JSON.stringify(pathToFileURL(other).href)}\ngroup :test do\n  gem "cdp-other-fixture", "1.0.0"\nend\n`,
   );
   const diffs = await checkFiles({
     rootDir: join(root, "multi"),
@@ -443,7 +450,7 @@ test("development gems retain per-manifest stable and prerelease resolutions", a
 
 test("conflicting sources for one Ruby version require separate targets", async () => {
   localProject("conflict/a");
-  const other = join(root, "conflicting-repository");
+  const other = join(sources, "conflicting-repository");
   mkdirSync(other, { recursive: true });
   execFileSync(
     "ruby",
@@ -454,7 +461,7 @@ test("conflicting sources for one Ruby version require separate targets", async 
   mkdirSync(project, { recursive: true });
   writeFileSync(
     join(project, "Gemfile"),
-    `source ${JSON.stringify(`file://${other}`)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
+    `source ${JSON.stringify(pathToFileURL(other).href)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
   );
   await assert.rejects(
     checkFiles({

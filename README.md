@@ -1313,6 +1313,7 @@ Use the `manager` value for each entry in `.codependencerc`. Package managers up
 | [Go](https://go.dev/) | `go` | `go.mod` | Experimental |
 | [Rust (Cargo)](https://doc.rust-lang.org/cargo/) | `rust` | `Cargo.toml` | Experimental |
 | [Ruby (Bundler)](https://bundler.io/) | `bundler` | `Gemfile`, `gems.rb` | Experimental |
+| Java | [Maven](https://maven.apache.org/) (`maven`), [Gradle](https://gradle.org/) (`gradle`) | `pom.xml`, `gradle/libs.versions.toml`, `build.gradle`, `build.gradle.kts` | Experimental |
 
 Bundler requires Ruby 3.3+ and Bundler on `PATH`. It uses native Bundler evaluation,
 configured gem sources and credentials, Ruby requirement semantics, and Prism syntax
@@ -1342,6 +1343,41 @@ reads that file. Its default working directory follows the Action's `rootDir` in
 Generated workflows set `ruby-working-directory` to the Gemfile directory without
 overriding the dependency policy. Bundler targets in different directories require
 separate generated workflows.
+
+Java targets need no JDK, Maven, or Gradle. Codependence reads versions from Maven
+Central's `maven-metadata.xml` and edits only version text, preserving formatting,
+comments, and line endings. Name dependencies as `groupId:artifactId`.
+
+```json
+{
+  "targets": [
+    { "manager": "maven", "mode": "precise" },
+    { "manager": "gradle", "mode": "verbose", "codependencies": ["com.google.guava:guava"] }
+  ]
+}
+```
+
+- `maven` reads `pom.xml` files: parent, dependencies, dependency management, plugins,
+  plugin dependencies, and extensions. A `${property}` version updates the property
+  defined in the same POM. Test and provided scopes, plugins, and extensions report
+  as dev dependencies. `target/` directories are ignored.
+- `gradle` reads `gradle/libs.versions.toml` libraries, including `version.ref`
+  entries, and literal `"group:artifact:version"` coordinates in `build.gradle` and
+  `build.gradle.kts`. `test*` configurations report as dev dependencies.
+- Latest versions stay in the current version's qualifier family, so `32.1.3-jre`
+  moves to the newest `-jre` release, never `-android`. Pre-releases such as
+  `-M1`, `-RC1`, `-beta`, and `-SNAPSHOT` are skipped unless the current version is
+  one.
+- Missing versions (BOM or parent managed), ranges, dynamic versions (`1.+`),
+  interpolated values, and properties defined outside the file are left unchanged.
+  Artifacts not on Maven Central, such as internal artifacts, are skipped.
+- Dependencies sharing one `${property}` or `version.ref` move together, including
+  entries Codependence does not read, such as a catalog plugin using the same key.
+  Conflicting targets for a shared version fail before any file changes; pin them to
+  one version.
+
+Use `--language java` for a one-off check. Custom `<repositories>`, Gradle plugin
+portal plugins, and parent-POM properties are not consulted yet.
 
 Python requirements updates preserve comments, markers, hashes, and include directives. Unversioned and URL-based requirements are left unchanged. After updating manifests, regenerate ecosystem lockfiles with their native package managers.
 

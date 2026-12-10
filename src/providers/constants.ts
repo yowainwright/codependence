@@ -12,6 +12,7 @@ export const LANGUAGES = {
   GITHUB_ACTIONS: "github-actions",
   GO: "go",
   HELM: "helm",
+  JAVA: "java",
   KUBERNETES: "kubernetes",
   KUSTOMIZE: "kustomize",
   NODEJS: "nodejs",
@@ -59,6 +60,9 @@ export const MANIFEST_FILES = {
   GEMFILE_LOCK: "Gemfile.lock",
   GEMS_RB: "gems.rb",
   GEMS_LOCKED: "gems.locked",
+  BUILD_GRADLE: "build.gradle",
+  BUILD_GRADLE_KTS: "build.gradle.kts",
+  GRADLE_VERSION_CATALOG: "gradle/libs.versions.toml",
   HELM_CHART: "Chart.yaml",
   HELM_VALUES_YAML: "values.yaml",
   HELM_VALUES_YML: "values.yml",
@@ -68,6 +72,7 @@ export const MANIFEST_FILES = {
   NPM_SHRINKWRAP: "npm-shrinkwrap.json",
   PACKAGE_JSON: "package.json",
   PIPFILE: "Pipfile",
+  POM_XML: "pom.xml",
   PNPM_LOCK: "pnpm-lock.yaml",
   PNPM_WORKSPACE: "pnpm-workspace.yaml",
   PYPROJECT: "pyproject.toml",
@@ -107,6 +112,19 @@ export const PYTHON_MANIFEST_FILES = [
 export const CONDA_MANIFEST_FILES = [
   MANIFEST_FILES.CONDA_ENVIRONMENT_YML,
   MANIFEST_FILES.CONDA_ENVIRONMENT_YAML,
+] as const;
+
+export const MAVEN_MANIFEST_FILES = [
+  MANIFEST_FILES.POM_XML,
+  `**/${MANIFEST_FILES.POM_XML}`,
+] as const;
+
+export const GRADLE_MANIFEST_FILES = [
+  MANIFEST_FILES.GRADLE_VERSION_CATALOG,
+  MANIFEST_FILES.BUILD_GRADLE,
+  MANIFEST_FILES.BUILD_GRADLE_KTS,
+  `**/${MANIFEST_FILES.BUILD_GRADLE}`,
+  `**/${MANIFEST_FILES.BUILD_GRADLE_KTS}`,
 ] as const;
 
 export const DEFAULT_LANGUAGE_MANIFESTS = {
@@ -149,6 +167,7 @@ export const DEFAULT_LANGUAGE_MANIFESTS = {
     `**/${MANIFEST_FILES.KUSTOMIZATION_YAML}`,
     `**/${MANIFEST_FILES.KUSTOMIZATION_YML}`,
   ],
+  [LANGUAGES.JAVA]: [...MAVEN_MANIFEST_FILES, ...GRADLE_MANIFEST_FILES],
   [LANGUAGES.NODEJS]: [MANIFEST_FILES.PACKAGE_JSON],
   [LANGUAGES.GO]: [MANIFEST_FILES.GO_MOD],
   [LANGUAGES.PYTHON]: PYTHON_MANIFEST_FILES,
@@ -167,6 +186,16 @@ export const BUILTIN_MANAGERS = {
   [LANGUAGES.COMPOSE]: {
     provider: LANGUAGES.COMPOSE,
     defaultFiles: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.COMPOSE],
+    lockfileRequired: false,
+  },
+  gradle: {
+    provider: LANGUAGES.JAVA,
+    defaultFiles: GRADLE_MANIFEST_FILES,
+    lockfileRequired: false,
+  },
+  maven: {
+    provider: LANGUAGES.JAVA,
+    defaultFiles: MAVEN_MANIFEST_FILES,
     lockfileRequired: false,
   },
   [NODE_PACKAGE_MANAGERS.BUN]: {

@@ -3,7 +3,9 @@ import { basename, dirname, join } from "path";
 import {
   CONDA_MANIFEST_FILES,
   DEFAULT_LANGUAGE_MANIFESTS,
+  GRADLE_MANIFEST_FILES,
   LANGUAGES,
+  MAVEN_MANIFEST_FILES,
   MANIFEST_FILES,
   NODE_PACKAGE_MANAGER_LOCKFILES,
   NODE_PACKAGE_MANAGER_NAMES,
@@ -93,6 +95,8 @@ export const detectLanguage = (rootDir: string): LanguageDetectionResult[] =>
     detectGoManifests(rootDir),
     detectRustManifests(rootDir),
     detectRubyManifests(rootDir),
+    detectJavaManifests(rootDir, "maven", MAVEN_MANIFEST_FILES),
+    detectJavaManifests(rootDir, "gradle", GRADLE_MANIFEST_FILES),
     detectDockerManifests(rootDir),
     detectCircleCIManifests(rootDir),
     detectGithubActionsManifests(rootDir),
@@ -118,6 +122,28 @@ const detectRubyManifests = (rootDir: string): LanguageDetectionResult[] => {
   );
   if (manifestFiles.length === 0) return [];
   return [{ language: LANGUAGES.RUBY, packageManager: "bundler", manifestFiles }];
+};
+
+const detectJavaManifests = (
+  rootDir: string,
+  packageManager: string,
+  files: readonly string[],
+): LanguageDetectionResult[] => {
+  const manifestFiles = files.filter((file) => existsSync(join(rootDir, file)));
+  if (manifestFiles.length === 0) return [];
+  return [{ language: LANGUAGES.JAVA, packageManager, manifestFiles }];
+};
+
+export const detectJavaPackageManagerForManifest = (
+  manifestPath: string,
+): "gradle" | "maven" | undefined => {
+  const normalizedPath = manifestPath.replaceAll("\\", "/");
+  const filename = basename(normalizedPath);
+  if (filename === MANIFEST_FILES.POM_XML) return "maven";
+  const isBuildScript = filename.startsWith(MANIFEST_FILES.BUILD_GRADLE);
+  const isCatalog = normalizedPath.endsWith(MANIFEST_FILES.GRADLE_VERSION_CATALOG);
+  const isGradleManifest = isBuildScript || isCatalog;
+  return isGradleManifest ? "gradle" : undefined;
 };
 
 const hasAnyFile = (rootDir: string, files: readonly string[]): boolean =>

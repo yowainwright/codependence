@@ -25,6 +25,9 @@ export const ONBOARDING_RECURSIVE_SOURCE_FILES = [
   "gems.rb",
   "Gemfile.lock",
   "gems.locked",
+  "pom.xml",
+  "build.gradle",
+  "build.gradle.kts",
   "uv.lock",
 ];
 
@@ -33,6 +36,7 @@ const ONBOARDING_RECURSIVE_PATTERNS = ONBOARDING_RECURSIVE_SOURCE_FILES.flatMap(
   `**/${file}`,
 ]);
 export const ONBOARDING_SOURCE_PATTERNS = ONBOARDING_RECURSIVE_PATTERNS.concat([
+  "gradle/libs.versions.toml",
   "Dockerfile",
   "Dockerfile.*",
   "**/Dockerfile",
@@ -63,6 +67,7 @@ export const ONBOARDING_IGNORED_DIRECTORIES = new Set([
   "coverage",
   "dist",
   "node_modules",
+  "target",
 ]);
 export const ONBOARDING_SCAN_IGNORE_PATTERNS = ["**/coverage/**", "**/dist/**"];
 

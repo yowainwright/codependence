@@ -117,6 +117,25 @@ const ecosystemManifests = [
     dependency: "rack",
     content: 'source "https://rubygems.org"\ngem "rack", "~> 3.0"\n',
   },
+  {
+    path: "pom.xml",
+    manager: "maven",
+    dependency: "com.google.guava:guava",
+    content:
+      "<project><dependencies><dependency><groupId>com.google.guava</groupId><artifactId>guava</artifactId><version>32.1.3-jre</version></dependency></dependencies></project>\n",
+  },
+  {
+    path: "build.gradle.kts",
+    manager: "gradle",
+    dependency: "com.google.code.gson:gson",
+    content: 'dependencies { implementation("com.google.code.gson:gson:2.10") }\n',
+  },
+  {
+    path: "gradle/libs.versions.toml",
+    manager: "gradle",
+    dependency: "com.squareup.okhttp3:okhttp",
+    content: '[libraries]\nokhttp = "com.squareup.okhttp3:okhttp:4.11.0"\n',
+  },
   { path: "Dockerfile", manager: "docker", dependency: "node", content: "FROM node:24-slim\n" },
   {
     path: ".github/workflows/ci.yml",
@@ -454,6 +473,39 @@ test("multiple Ruby runtime directories require separate workflows", () => {
       }),
     "separate Ruby workflows",
   );
+});
+
+test("generates Java workflows for Maven and Gradle and skips nested catalogs", () => {
+  const pomFile = {
+    path: "pom.xml",
+    content:
+      "<project><dependencies><dependency><groupId>g</groupId><artifactId>a</artifactId><version>1.0</version></dependency></dependencies></project>",
+  };
+  const project = analyzeOnboardingProject([
+    pomFile,
+    { path: "svc/build.gradle.kts", content: 'dependencies { implementation("x:y:2.0") }\n' },
+    { path: "lib/gradle/libs.versions.toml", content: '[libraries]\nz = "z:z:1.0"\n' },
+  ]);
+  const managers = project.manifests.map(({ path, manager }) => `${path}=${manager}`);
+  assert.deepStrictEqual(managers, ["pom.xml=maven", "svc/build.gradle.kts=gradle"]);
+  const setup = createOnboardingSetup(project, {
+    mode: "precise",
+    selectedDependencies: [],
+    enforcement: "github",
+    repository: { owner: "acme", name: "java" },
+  });
+  const config = JSON.parse(setup.artifacts[0].content);
+  assert.deepStrictEqual(validateConfig(config).errors, []);
+  assert.strictEqual(setup.artifacts[1].path, ".github/workflows/codependence-dependencies.yml");
+  assert.match(setup.artifacts[1].content, /targets: \|\n\s+maven\n\s+gradle\n/);
+  const mavenOnly = analyzeOnboardingProject([pomFile]);
+  const mavenSetup = createOnboardingSetup(mavenOnly, {
+    mode: "precise",
+    selectedDependencies: [],
+    enforcement: "github",
+    repository: { owner: "acme", name: "java" },
+  });
+  assert.strictEqual(mavenSetup.artifacts[1].path, ".github/workflows/codependence-java.yml");
 });
 
 // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.

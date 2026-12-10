@@ -7,6 +7,7 @@ import {
   MANIFEST_FILES,
   PYTHON_PACKAGE_MANAGERS,
 } from "../../providers/constants";
+import { detectJavaPackageManagerForManifest } from "../../providers/utils";
 import type { DependencyManager } from "../../types";
 import {
   ONBOARDING_DEPENDENCY_SECTIONS,
@@ -241,6 +242,8 @@ export const manifestManager = (
   if (filename === MANIFEST_FILES.CARGO_TOML) return LANGUAGES.RUST;
   const isGemfile = filename === MANIFEST_FILES.GEMFILE || filename === MANIFEST_FILES.GEMS_RB;
   if (isGemfile) return "bundler";
+  const java = javaManifestManager(normalizedPath);
+  if (java) return java;
   if (filename === MANIFEST_FILES.DOCKERFILE) return LANGUAGES.DOCKER;
   if (filename.startsWith("Dockerfile.")) return LANGUAGES.DOCKER;
   if (isCircleCIManifest(file.path)) return LANGUAGES.CIRCLECI;
@@ -256,6 +259,12 @@ export const manifestManager = (
 };
 
 export const onboardingFilename = (path: string): string => pathSegments(path).at(-1) || "";
+
+const javaManifestManager = (path: string): DependencyManager | undefined => {
+  const isNestedCatalog = path.endsWith(`/${MANIFEST_FILES.GRADLE_VERSION_CATALOG}`);
+  if (isNestedCatalog) return undefined;
+  return detectJavaPackageManagerForManifest(path);
+};
 
 export const defaultManagerCommand = (manager: DependencyManager): string => {
   if (NODE_MANAGERS.has(manager)) return `${manager} install`;
@@ -316,6 +325,8 @@ export const areaForManager = (manager: DependencyManager): WorkflowArea => {
   if (manager === LANGUAGES.GO) return "go";
   if (manager === LANGUAGES.RUST) return "rust";
   if (manager === "bundler") return "ruby";
+  const isJava = manager === "maven" || manager === "gradle";
+  if (isJava) return "java";
   if (manager === LANGUAGES.DOCKER) return "docker";
   return "infrastructure";
 };

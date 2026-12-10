@@ -14,8 +14,11 @@ Use the **Manager** value for `manager` in `.codependencerc`. Node.js support is
 | Go | `go` | `go.mod` |
 | Rust (Cargo) | `rust` | `Cargo.toml` |
 | Ruby (Bundler) | `bundler` | `Gemfile`, `gems.rb` |
+| Java | `maven`, `gradle` | `pom.xml`, `gradle/libs.versions.toml`, `build.gradle`, `build.gradle.kts` |
 
 Bundler requires Ruby 3.3+ and Bundler on `PATH`. Updates regenerate `Gemfile.lock` or `gems.locked` unless `lockfile: false` is configured.
+
+Java needs no JDK, Maven, or Gradle. Versions come from Maven Central, and dependency names use `groupId:artifactId`.
 
 ## Other supported files
 
@@ -141,6 +144,42 @@ codependence --target rust --update
 </CodeDemo>
 
 If you commit `Cargo.lock`, run `cargo update -p serde` and review the lockfile with the manifest.
+
+### Java
+
+For Maven, use `"manager": "maven"` and name the dependency `groupId:artifactId`. When the POM sets the version through a property, the property is updated.
+
+```json title=".codependencerc"
+{
+  "config": {
+    "app": {
+      "path": "pom.xml",
+      "manager": "maven",
+      "codependencies": [{ "com.google.guava:guava": "33.4.0-jre" }]
+    }
+  }
+}
+```
+
+```sh
+codependence --target maven --update --dryRun
+codependence --target maven --update
+```
+
+<CodeDemo label="Maven property update" steps={[
+  { line: 3, label: "Property version", note: "The guava.version property now holds 33.4.0-jre, so every dependency using it moves together." },
+]}>
+
+```diff title="pom.xml"
+ <properties>
+-  <guava.version>32.1.3-jre</guava.version>
++  <guava.version>33.4.0-jre</guava.version>
+ </properties>
+```
+
+</CodeDemo>
+
+For Gradle, use `"manager": "gradle"`. It updates `gradle/libs.versions.toml` and literal `"group:artifact:version"` coordinates in build scripts.
 
 ## Planned support
 
