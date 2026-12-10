@@ -184,6 +184,50 @@ test("failed Ruby rewrites preserve the original manifest", () => {
   assert.strictEqual(readFileSync(path, "utf8"), content);
 });
 
+test("exclusive lower bounds admit an explicit target at the boundary", async () => {
+  const project = join(root, "exclusive-bound");
+  mkdirSync(project, { recursive: true });
+  const path = join(project, "Gemfile");
+  const content = `${source}gem "rack", "> 1.0"\n`;
+  writeFileSync(path, content);
+  const options = {
+    rootDir: project,
+    language: "ruby" as const,
+    codependencies: [{ rack: "1.0" }],
+    lockfile: false,
+    silent: true,
+    format: "json" as const,
+  };
+  const preview = await checkFiles(options);
+  assert.strictEqual(preview[0].willUpdate, true);
+  assert.strictEqual(preview[0].installed, ">= 1.0");
+  await checkFiles({ ...options, update: true });
+  assert.strictEqual(readFileSync(path, "utf8"), `${source}gem "rack", ">= 1.0"\n`);
+  assert.strictEqual(constructExpectedVersion("> 1.0", "0.9", "ruby"), ">= 0.9");
+  assert.strictEqual(constructExpectedVersion("> 1.0", "1.1", "ruby"), "> 1.0");
+});
+
+test("patch updates accept Ruby versions with omitted zero segments", async () => {
+  const project = join(root, "short-version");
+  mkdirSync(project, { recursive: true });
+  const path = join(project, "Gemfile");
+  writeFileSync(path, `${source}gem "rack", "1"\n`);
+  const diffs = await checkFiles({
+    rootDir: project,
+    language: "ruby",
+    codependencies: [{ rack: "1.0.1" }],
+    level: "patch",
+    update: true,
+    lockfile: false,
+    silent: true,
+    format: "json",
+  });
+  assert.strictEqual(diffs[0].willUpdate, true);
+  assert.strictEqual(readFileSync(path, "utf8"), `${source}gem "rack", "1.0.1"\n`);
+  assert.strictEqual(isWithinLevel("1", "1.1.0", "patch", "ruby"), false);
+  assert.strictEqual(isWithinLevel("1", "2.0.0", "minor", "ruby"), false);
+});
+
 describe("Ruby requirement policies", () => {
   test("preserves pessimistic requirement precision", () => {
     assert.strictEqual(constructExpectedVersion("~> 1.4", "1.5.3", "ruby"), "~> 1.5");

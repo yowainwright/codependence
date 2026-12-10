@@ -46,6 +46,7 @@ def upgraded_bound(operator, bound, version)
   return "#{operator} #{bound}" if Gem::Requirement.new("#{operator} #{bound}").satisfied_by?(version)
   return "#{operator} #{widened_bound(bound, version)}" if ["<", "<="].include?(operator)
   return nil if operator == "!="
+  return ">= #{version}" if operator == ">"
   "#{operator} #{version}"
 end
 
@@ -255,7 +256,11 @@ def ruby_operation(operation, path, payload)
     { bumpCharacter: value, bumpVersion: requirement_text(value), exactVersion: base_version(value).to_s }
   when "level"
     count = payload.fetch("level") == "patch" ? 2 : 1
-    base_version(payload.fetch("current")).segments.take(count) == base_version(payload.fetch("target")).segments.take(count)
+    versions = ["current", "target"].map do |key|
+      segments = base_version(payload.fetch(key)).release.segments
+      Array.new(count) { |index| segments.fetch(index, 0) }
+    end
+    versions[0] == versions[1]
   when "lock"
     require "bundler/cli"
     Bundler::CLI.start(["lock", "--gemfile", path, "--update", *payload.fetch("names"), "--conservative"])
