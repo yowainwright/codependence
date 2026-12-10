@@ -234,16 +234,12 @@ test("Bundler resolves a configured gem source and regenerates its lockfile", as
 
 test("failed native resolution restores both Gemfile and lockfile", () => {
   const path = localProject("rollback");
-  writeFileSync(
-    path,
-    `source ${JSON.stringify(`file://${repository}`)}\ngem "cdp-ruby-fixture", ">= 1.0"\n`,
-  );
   const original = readFileSync(path, "utf8");
   const lock = readFileSync(`${path}.lock`, "utf8");
   const provider = new RubyProvider(path);
   const manifest = provider.readManifest(path);
   manifest.dependencies["cdp-ruby-fixture"] = "99.0.0";
-  assert.throws(() => provider.writeManifest(path, manifest));
+  assert.throws(() => provider.writeManifest(path, manifest), /Could not find gem.*99\.0\.0/s);
   assert.strictEqual(readFileSync(path, "utf8"), original);
   assert.strictEqual(readFileSync(`${path}.lock`, "utf8"), lock);
 });

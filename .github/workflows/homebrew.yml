@@ -81,6 +81,11 @@ jobs:
       - name: Setup toolchain
         uses: ./.github/actions/setup-toolchain
 
+      - name: Setup Ruby for native provider tests
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
+        with:
+          ruby-version: "3.3.10"
+
       - name: Setup Linux linker
         if: runner.os == 'Linux'
         uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943 # v1.0.2
