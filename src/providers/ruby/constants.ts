@@ -37,7 +37,8 @@ def pessimistic_bound(bound, version)
   precision = bound.segments.take_while { |segment| segment.is_a?(Integer) }.length
   numeric = version.segments.take_while { |segment| segment.is_a?(Integer) }
   suffix = version.segments.drop(numeric.length)
-  "~> #{(numeric.take(precision) + suffix).join('.')}"
+  padded = Array.new(precision) { |index| numeric.fetch(index, 0) }
+  "~> #{(padded + suffix).join('.')}"
 end
 
 def upgraded_bound(operator, bound, version)
