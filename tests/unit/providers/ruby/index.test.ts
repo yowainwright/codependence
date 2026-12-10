@@ -153,6 +153,34 @@ test("shared dry-run and update preserve Ruby range precision", async () => {
   assert.strictEqual(readFileSync(path, "utf8"), `${source}gem "rack", "~> 1.5"\n`);
 });
 
+[
+  { target: "2", expected: "~> 2.0.0" },
+  { target: "2.0", expected: "~> 2.0.0" },
+  { target: "2.0.beta1", expected: "~> 2.0.0.beta.1" },
+].forEach(({ target, expected }) => {
+  test(`pessimistic updates preserve precision for shortened target ${target}`, async () => {
+    const project = join(root, `pessimistic-${target}`);
+    mkdirSync(project, { recursive: true });
+    const path = join(project, "Gemfile");
+    const content = `${source}gem "rack", "~> 1.4.0"\n`;
+    writeFileSync(path, content);
+    const options = {
+      rootDir: project,
+      language: "ruby" as const,
+      codependencies: [{ rack: target }],
+      update: true,
+      lockfile: false,
+      silent: true,
+      format: "json" as const,
+    };
+    const preview = await checkFiles({ ...options, dryRun: true });
+    assert.strictEqual(preview[0].installed, expected);
+    assert.strictEqual(readFileSync(path, "utf8"), content);
+    await checkFiles(options);
+    assert.strictEqual(readFileSync(path, "utf8"), `${source}gem "rack", "${expected}"\n`);
+  });
+});
+
 test("Ruby writer preserves groups, comments, CRLF and unrelated code", () => {
   const path = join(root, "Gemfile");
   const content = `${source}group :test do\n  gem("rack", "~> 3.0.0", require: false) # keep\nend\n`;
