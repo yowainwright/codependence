@@ -181,6 +181,8 @@ codependence --target maven --update
 
 </CodeDemo>
 
+If a Maven profile overrides a version property used by a top-level dependency, both dry runs and updates reject edits to that property. Codependence does not evaluate profile activation.
+
 For Gradle, use `"manager": "gradle"`. Codependence reads libraries in `gradle/libs.versions.toml` and literal dependencies such as `implementation("group:artifact:1.0")` in `build.gradle` and `build.gradle.kts`. It leaves `gradle.lockfile` unchanged. [Run Gradle with `--write-locks`](https://docs.gradle.org/current/userguide/dependency_locking.html#generating_and_updating_dependency_locks) for the configurations you use.
 
 If a shared property or `version.ref` would move an excluded dependency or a catalog plugin, the check fails before writing files in that target. Split the shared key or select matching versions for all its consumers.

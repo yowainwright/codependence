@@ -424,6 +424,11 @@ test("metadata versions must belong to the requested artifact", () => {
   assert.deepEqual(readMetadataVersions(xml, "g:a"), ["2"]);
   assertThrows(() => readMetadataVersions(xml, "g:b"), "g:b");
   assertThrows(() => readMetadataVersions(xml.slice(0, -2), "g:a"), "metadata");
+  assertThrows(
+    () => readMetadataVersions(xml.replace("</versions>", "</version>"), "g:a"),
+    "Malformed XML",
+  );
+  assertThrows(() => readMetadataVersions("<metadata/>", "g:a"), "Invalid Maven metadata");
   assertThrows(() => readMetadataVersions("<html>ok</html>", "g:a"), "metadata");
 });
 
@@ -448,6 +453,47 @@ test("Maven scopes isolate profiles and plugin configuration", () => {
   assert.deepEqual(manifest.devDependencies, { "g:tool": "1.2+3" });
 });
 
+test("a profile override blocks a root dependency edit before any file changes", async () => {
+  const activation = "<activation><activeByDefault>true</activeByDefault></activation>";
+  const profile =
+    "<profile><id>default</id>" + activation + "<properties><v>2</v></properties></profile>";
+  const project = pom(dependency("g", "a", "${v}"), "<v>1</v>");
+  const original = project.replace("</project>", "<profiles>" + profile + "</profiles></project>");
+  const options = projectFiles("profile-override", { "pom.xml": original });
+  const codependencies = [{ "g:a": "3" }];
+  for (const dryRun of [true, false]) {
+    await assert.rejects(checkFiles({ ...options, codependencies, dryRun }), /shared property v/);
+    assert.equal(readFileSync(join(options.rootDir, "pom.xml"), "utf8"), original);
+  }
+});
+
+test("profile dependencies can still use local and inherited versions", () => {
+  const local = dependency("g", "local", "${v}");
+  const inherited = dependency("g", "inherited", "${common}");
+  const profile =
+    "<profile><properties><v>2</v></properties><dependencies>" +
+    local +
+    inherited +
+    "</dependencies></profile>";
+  const project = pom("", "<v>1</v><common>3</common>");
+  const content = project.replace("</project>", "<profiles>" + profile + "</profiles></project>");
+  const updated = rewriteJavaManifest("pom.xml", content, { "g:local": "4", "g:inherited": "5" });
+  assert.equal(updated, content.replace(">2<", ">4<").replace(">3<", ">5<"));
+});
+
+test("a manifest edited during lookup keeps the user's changes", async () => {
+  const original = pom(dependency("g", "a", "1"));
+  const options = projectFiles("concurrent", { "pom.xml": original });
+  const path = join(options.rootDir, "pom.xml");
+  const edited = original + "<!-- added during lookup -->";
+  mock.method(globalThis, "fetch", () => {
+    writeFileSync(path, edited);
+    return Promise.resolve(metadata(["2"]));
+  });
+  await assert.rejects(checkFiles(options), /Manifest changed during Java check/);
+  assert.equal(readFileSync(path, "utf8"), edited);
+});
+
 test("POM edits preserve UTF-8 BOM, non-ASCII comments and CRLF and reject other encodings", async () => {
   const original =
     "\ufeff<!-- café 🐙 -->\r\n" + pom(dependency("g", "a", "1")).replaceAll("\n", "\r\n");
@@ -461,6 +507,10 @@ test("POM edits preserve UTF-8 BOM, non-ASCII comments and CRLF and reject other
   writeFileSync(path, unsupported);
   await assert.rejects(checkFiles(policy), /encoding/i);
   assert.equal(readFileSync(path, "utf8"), unsupported);
+  const invalid = Buffer.concat([Buffer.from(original), Buffer.from([0xff])]);
+  writeFileSync(path, invalid);
+  await assert.rejects(checkFiles(policy), /Unsupported Java manifest encoding/);
+  assert.deepEqual(readFileSync(path), invalid);
 });
 
 test("Gradle only updates literal calls at their original offsets", () => {
@@ -483,6 +533,20 @@ test("Gradle only updates literal calls at their original offsets", () => {
     rewriteJavaManifest("build.gradle.kts", script, { "g:a": "3", "g:b": "4" }),
     expected,
   );
+});
+
+test("the Gradle provider writes literal versions and refuses dynamic replacements", () => {
+  const original = 'implementation "g:a:1"\n/* implementation "g:a:2" */\n';
+  const options = projectFiles("groovy", { "build.gradle": original });
+  const path = join(options.rootDir, "build.gradle");
+  const provider = new JavaProvider({ packageManager: "gradle" });
+  const manifest = provider.readManifest(path);
+  manifest.dependencies["g:a"] = "1.+";
+  assertThrows(() => provider.writeManifest(path, manifest), "Unsupported Java version");
+  assert.equal(readFileSync(path, "utf8"), original);
+  manifest.dependencies["g:a"] = "3";
+  provider.writeManifest(path, manifest);
+  assert.equal(readFileSync(path, "utf8"), original.replace("g:a:1", "g:a:3"));
 });
 
 test("catalog offsets ignore comments and rich constraints", () => {

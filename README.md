@@ -1364,6 +1364,8 @@ Maven, or Gradle. An explicit version pin skips the lookup.
   It reads external parents, dependencies, dependency management, plugins, plugin
   dependencies, and extensions. Test and provided scopes, plugins, and extensions
   count as dev dependencies. A version can reference a property in the same POM.
+  If a profile overrides a property used by a top-level dependency, Codependence
+  blocks edits to that property because it cannot determine which profiles are active.
 - `gradle` reads libraries in `gradle/libs.versions.toml`, including `version.ref`,
   and literal coordinates in common dependency declarations such as
   `implementation("group:artifact:1.0")` in `build.gradle` and `build.gradle.kts`.

@@ -200,12 +200,20 @@ const mavenSource = (content: string): JavaSource => {
   const project = readXml(content, "project");
   const properties = mavenProperties(project);
   const profiles = xmlChildren(project, "profiles/profile");
-  const occurrences = scopeOccurrences(project, properties).concat(
-    profiles.flatMap((profile) => scopeOccurrences(profile, mavenProperties(profile, properties))),
-  );
+  const root = scopeOccurrences(project, properties);
+  const referenced = new Set(root.map(({ property }) => property));
+  const scopes = profiles.map((profile) => {
+    const local = mavenProperties(profile);
+    const names = Array.from(local.keys());
+    const scoped = new Map([...properties, ...local]);
+    const dependencies = scopeOccurrences(profile, scoped);
+    return { names, dependencies };
+  });
+  const profileNames = scopes.flatMap(({ names }) => names);
+  const blocked = new Set(profileNames.filter((name) => referenced.has(name)));
+  const occurrences = root.concat(scopes.flatMap(({ dependencies }) => dependencies));
   const consumed = new Set(occurrences.map(({ reference }) => reference));
   const source = content.replace(JAVA_PATTERNS.XML_COMMENT, blank);
-  const blocked = new Set<string>();
   const inherited = new Set<string>();
   for (const ref of source.matchAll(/\$\{([\w.-]+)\}/g)) {
     if (consumed.has(ref.index)) continue;
@@ -223,14 +231,12 @@ const mavenSource = (content: string): JavaSource => {
 
 const blank = (text: string): string => text.replace(/[^\n]/g, " ");
 
-const mavenProperties = (scope: XmlElement, inherited?: MavenProperties): MavenProperties => {
-  const properties = new Map(inherited);
-  const local = new Set<string>();
+const mavenProperties = (scope: XmlElement): MavenProperties => {
+  const properties: MavenProperties = new Map();
   for (const block of xmlChildren(scope, "properties")) {
     block.children.forEach((item) => {
-      const duplicate = local.has(item.name);
+      const duplicate = properties.has(item.name);
       properties.set(item.name, duplicate ? undefined : item);
-      local.add(item.name);
     });
   }
   return properties;
