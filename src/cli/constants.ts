@@ -1,6 +1,6 @@
 import packageJson from "../../package.json" with { type: "json" };
 import type { OptionDefinition } from "./types";
-import type { DependencyManager } from "../types";
+import type { ConfiguredManager } from "../types";
 import type { WorkflowArea } from "./types";
 import { LANGUAGES, NODE_PACKAGE_MANAGERS, PYTHON_PACKAGE_MANAGERS } from "../providers/constants";
 
@@ -26,7 +26,7 @@ export const MISE_VERSION_PATTERN = `^\\s*${MANAGER_PLACEHOLDER}\\s*=\\s*["']([^
 export const TOOL_VERSIONS_VERSION_PATTERN = `^${MANAGER_PLACEHOLDER}\\s+(\\S+)`;
 export const ENVIRONMENT_VERSION_PATTERN = `^${MANAGER_PLACEHOLDER}=(\\S+)\\s*$`;
 
-export const NODE_MANAGERS = new Set<DependencyManager>(Object.values(NODE_PACKAGE_MANAGERS));
+export const NODE_MANAGERS = new Set<ConfiguredManager>(Object.values(NODE_PACKAGE_MANAGERS));
 const ACTION_MANAGER_NAMES = Array.from(NODE_MANAGERS).concat([
   "bundler",
   "gradle",
@@ -47,7 +47,7 @@ const ACTION_MANAGER_NAMES = Array.from(NODE_MANAGERS).concat([
   LANGUAGES.KUSTOMIZE,
   LANGUAGES.TERRAFORM,
 ]);
-export const ACTION_MANAGERS = new Set<DependencyManager>(ACTION_MANAGER_NAMES);
+export const ACTION_MANAGERS = new Set<ConfiguredManager>(ACTION_MANAGER_NAMES);
 const VERSIONED_MANAGER_NAMES = Array.from(NODE_MANAGERS).concat([
   "bundler",
   PYTHON_PACKAGE_MANAGERS.PIP,
@@ -58,7 +58,7 @@ const VERSIONED_MANAGER_NAMES = Array.from(NODE_MANAGERS).concat([
   LANGUAGES.GO,
   LANGUAGES.RUST,
 ]);
-export const VERSIONED_MANAGERS = new Set<DependencyManager>(VERSIONED_MANAGER_NAMES);
+export const VERSIONED_MANAGERS = new Set<ConfiguredManager>(VERSIONED_MANAGER_NAMES);
 
 export const WORKFLOW_AREAS: WorkflowArea[] = [
   "node",
@@ -66,7 +66,6 @@ export const WORKFLOW_AREAS: WorkflowArea[] = [
   "go",
   "rust",
   "ruby",
-  "java",
   "docker",
   "infrastructure",
 ];
@@ -77,7 +76,6 @@ export const WORKFLOW_LABELS: Record<WorkflowArea, string> = {
   go: "Go",
   rust: "Rust",
   ruby: "Ruby",
-  java: "Java",
   docker: "Docker",
   infrastructure: "Infrastructure",
 };
@@ -166,7 +164,7 @@ Options:
   -y, --yarnConfig                  Enable yarn config support
   --level <level>                   Update level: patch, minor, or major (default: major)
   -m, --mode <mode>                verbose: only listed packages; precise: all except listed
-  -l, --language <lang>            Target language (nodejs, go, python, rust, ruby, java, circleci, docker, github-actions, helm, kubernetes, kustomize, terraform)
+  -l, --language <lang>            Target language (nodejs, go, python, rust, ruby, java, circleci, compose, docker, github-actions, helm, kubernetes, kustomize, terraform)
   -h, --help                        Show this help message
   --dryRun                          Show what would change without modifying files
   --interactive                     Choose which packages to update interactively

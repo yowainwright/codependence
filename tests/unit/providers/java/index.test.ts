@@ -6,6 +6,7 @@ import { assertRejects, assertThrows } from "../../../helpers/assertions";
 import { JavaProvider } from "../../../../src/providers/java";
 import {
   latestJavaVersion,
+  readMetadataVersions,
   parseManifest,
   rewriteJavaManifest,
 } from "../../../../src/providers/java/utils";
@@ -13,14 +14,22 @@ import { detectLanguage } from "../../../../src/providers";
 import { checkFiles, requestDeduplicator, versionCache } from "../../../../src/manifest";
 
 const root = join(import.meta.dirname, ".tmp-java");
+const variants = [
+  [false, "android"],
+  [false, "jre"],
+  [true, "android"],
+  [true, "jre"],
+] as const;
+
 const dependency = (group: string, artifact: string, version: string, extra = ""): string =>
   `<dependency><groupId>${group}</groupId><artifactId>${artifact}</artifactId><version>${version}</version>${extra}</dependency>`;
 const pom = (body: string, properties = ""): string =>
   `<project>\n  <properties>${properties}</properties>\n  <dependencies>\n    ${body}\n  </dependencies>\n</project>\n`;
-const metadata = (versions: string[]): Response => {
+const metadata = (versions: string[], coordinate = "g:a"): Response => {
+  const [group, artifact] = coordinate.split(":");
   const entries = versions.map((version) => `<version>${version}</version>`).join("");
   return new Response(
-    `<metadata><versioning><versions>${entries}</versions></versioning></metadata>`,
+    `<metadata><groupId>${group}</groupId><artifactId>${artifact}</artifactId><versioning><versions>${entries}</versions></versioning></metadata>`,
   );
 };
 
@@ -103,7 +112,7 @@ test("shared properties move together and conflicting targets fail before writin
   const content = pom(body, "<jackson.version>2.15.0</jackson.version>");
   const together = rewriteJavaManifest("pom.xml", content, {
     "com.fasterxml.jackson.core:jackson-core": "2.18.2",
-    "com.fasterxml.jackson.core:jackson-databind": "2.15.0",
+    "com.fasterxml.jackson.core:jackson-databind": "2.18.2",
   });
   assert.strictEqual(together, content.replace("2.15.0", "2.18.2"));
   const conflicting = {
@@ -148,7 +157,9 @@ test("provider reads Maven metadata, skips missing artifacts and rejects other f
     const group = new URL(url).pathname.split("/")[2];
     const status = failures[group];
     if (status) return Promise.resolve(new Response("", { status }));
-    return Promise.resolve(metadata(["32.1.3-jre", "33.4.0-jre", "33.4.0-android"]));
+    return Promise.resolve(
+      metadata(["32.1.3-jre", "33.4.0-jre", "33.4.0-android"], "com.google.guava:guava"),
+    );
   });
   const provider = new JavaProvider({ fetch, repositoryUrl: "https://repo.example/maven2/" });
   assert.strictEqual(
@@ -166,15 +177,17 @@ test("provider reads Maven metadata, skips missing artifacts and rejects other f
   assert.strictEqual(provider.validatePackageName("guava"), false);
 });
 
-test("Java projects are detected by build file", () => {
+test("Java manifests require explicit selection", () => {
   const maven = join(root, "detect-maven");
   const gradle = join(root, "detect-gradle");
   mkdirSync(maven, { recursive: true });
   mkdirSync(gradle, { recursive: true });
   writeFileSync(join(maven, "pom.xml"), pom(dependency("a", "b", "1.0")));
   writeFileSync(join(gradle, "build.gradle.kts"), 'dependencies { implementation("a:b:1.0") }\n');
-  assert.strictEqual(detectLanguage(maven)[0].packageManager, "maven");
-  assert.strictEqual(detectLanguage(gradle)[0].packageManager, "gradle");
+  assert.deepEqual(detectLanguage(maven), []);
+  assert.deepEqual(detectLanguage(gradle), []);
+  writeFileSync(join(maven, "requirements.txt"), "requests==2.31.0");
+  assert.equal(detectLanguage(maven)[0].language, "python");
 });
 
 test("check, dry run and update rewrite only the version text of a Maven project", async () => {
@@ -198,4 +211,344 @@ test("check, dry run and update rewrite only the version text of a Maven project
   await checkFiles({ ...options, update: true });
   assert.strictEqual(readFileSync(path, "utf8"), content.replace("32.1.3-jre", "33.4.0-jre"));
   assert.strictEqual(readFileSync(join(project, "target", "pom.xml"), "utf8"), content);
+});
+
+const projectFiles = (directory: string, files: Record<string, string>) => {
+  const rootDir = join(root, directory);
+  Object.entries(files).forEach(([file, content]) => {
+    const path = join(rootDir, file);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, content);
+  });
+  return { rootDir, language: "java", update: true, format: "json", silent: true } as const;
+};
+
+test("nested Java manifests respect target ignores and explicit empty ignores", async () => {
+  const content = pom(dependency("g", "a", "1"));
+  const options = projectFiles("nested", {
+    "service/pom.xml": content,
+    "service/target/pom.xml": content,
+  });
+  const settings = { ...options, codependencies: [{ "g:a": "2" }] };
+  const generated = join(options.rootDir, "service/target/pom.xml");
+  const expected = content.replace(">1<", ">2<");
+  await checkFiles(settings);
+  assert.equal(readFileSync(join(options.rootDir, "service/pom.xml"), "utf8"), expected);
+  assert.equal(readFileSync(generated, "utf8"), content);
+  await checkFiles({ ...settings, ignore: [] });
+  assert.equal(readFileSync(generated, "utf8"), expected);
+});
+
+test("Java rejects mixed and mismatched files before lookup or writes", async () => {
+  const files = {
+    "pom.xml": pom(dependency("g", "a", "1.1")),
+    "app/build.gradle.kts": 'implementation("g:a:1.1")',
+  };
+  const options = projectFiles("mixed", files);
+  const lookup = mock.method(JavaProvider.prototype, "getLatestVersion", () =>
+    Promise.resolve("1.1.0"),
+  );
+  const paths = Object.keys(files);
+  for (const order of [paths, paths.toReversed()]) {
+    await assert.rejects(checkFiles({ ...options, files: order }), /separate.*maven.*gradle/i);
+  }
+  for (const [packageManager, file] of [
+    ["gradle", "pom.xml"],
+    ["maven", "app/build.gradle.kts"],
+  ] as const) {
+    const error = new RegExp(`${packageManager}.*${file}`);
+    await assert.rejects(checkFiles({ ...options, packageManager, files: [file] }), error);
+    assert.equal(readFileSync(join(options.rootDir, file), "utf8"), files[file]);
+  }
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+const mockCentral = (versions: string[], name = "g:a") =>
+  mock.method(globalThis, "fetch", () => Promise.resolve(metadata(versions, name)));
+
+variants.forEach(([partial, first]) => {
+  test(`Guava variants resolve independently, ${first} first, partial=${partial}`, async () => {
+    const available = partial ? ["33.4.0-jre"] : ["33.4.0-android", "33.4.0-jre"];
+    const lookup = mockCentral(available, "com.google.guava:guava");
+    const second = first === "jre" ? "android" : "jre";
+    const modulePom = (variant: string) =>
+      pom(dependency("com.google.guava", "guava", "32.1.3-" + variant));
+    const files = { "a/pom.xml": modulePom(first), "b/pom.xml": modulePom(second) };
+    const options = projectFiles("variants", files);
+    const preview = await checkFiles({ ...options, dryRun: true });
+    const changes = preview.filter((diff) => diff.willUpdate);
+    assert.deepEqual(changes.map(({ latest }) => latest).sort(), available);
+    const calls = lookup.mock.callCount();
+    await checkFiles(options);
+    assert.equal(lookup.mock.callCount(), calls);
+    const expected = (variant: string) => {
+      const missing = partial && variant === "android";
+      if (missing) return modulePom(variant);
+      return modulePom(variant).replace("32.1.3", "33.4.0");
+    };
+    assert.equal(readFileSync(join(options.rootDir, "a/pom.xml"), "utf8"), expected(first));
+    assert.equal(readFileSync(join(options.rootDir, "b/pom.xml"), "utf8"), expected(second));
+  });
+});
+
+[false, true].forEach((pinned) => {
+  test(`duplicate Gradle test declarations respect patch level, pinned=${pinned}`, async () => {
+    const lookup = mockCentral(["1.3.1"]);
+    const script = 'testImplementation("g:a:1.2.0")\ntestImplementation("g:a:1.3.0")\n';
+    const options = projectFiles("duplicates", { "build.gradle.kts": script });
+    const codependencies = pinned ? [{ "g:a": "1.3.1" }] : ["g:a"];
+    const policy = { ...options, codependencies, mode: "verbose", level: "patch" } as const;
+    const preview = await checkFiles({ ...policy, dryRun: true });
+    assert.deepEqual(
+      preview.filter((d) => d.willUpdate).map((d) => d.current),
+      ["1.3.0"],
+    );
+    const path = join(options.rootDir, "build.gradle.kts");
+    assert.equal(readFileSync(path, "utf8"), script);
+    await checkFiles(policy);
+    assert.equal(readFileSync(path, "utf8"), script.replace("1.3.0", "1.3.1"));
+    const repeat = await checkFiles(policy);
+    assert.equal(
+      repeat.some((d) => d.willUpdate),
+      false,
+    );
+    if (pinned) assert.equal(lookup.mock.callCount(), 0);
+  });
+});
+
+test("editing another coordinate preserves both excluded versions", async () => {
+  const script = 'implementation("g:a:1")\nimplementation("g:a:2")\nimplementation("g:b:1")';
+  const options = projectFiles("excluded", { "build.gradle": script });
+  await checkFiles({ ...options, codependencies: [{ "g:b": "2" }] });
+  assert.equal(
+    readFileSync(join(options.rootDir, "build.gradle"), "utf8"),
+    script.replace("g:b:1", "g:b:2"),
+  );
+});
+
+test("each target validates every edit before any write", async () => {
+  const shared = dependency("g", "a", "${lib.version}") + dependency("g", "b", "${lib.version}");
+  const files = {
+    "a/pom.xml": pom(dependency("g", "a", "1")),
+    "z/pom.xml": pom(shared, "<lib.version>1</lib.version>"),
+  };
+  const options = projectFiles("conflict", files);
+  const selected = { "g:a": "2" };
+  const conflict = async (codependencies: Record<string, string>[], dryRun: boolean) => {
+    await assert.rejects(checkFiles({ ...options, dryRun, codependencies }), /lib\.version/);
+    for (const [file, content] of Object.entries(files)) {
+      assert.equal(readFileSync(join(options.rootDir, file), "utf8"), content);
+    }
+  };
+  await conflict([selected], true);
+  await conflict([selected], false);
+  await conflict([selected, { "g:b": "3" }], true);
+  await conflict([selected, { "g:b": "3" }], false);
+  await checkFiles({ ...options, codependencies: [selected, { "g:b": "2" }] });
+  const output = readFileSync(join(options.rootDir, "z/pom.xml"), "utf8");
+  assert.equal(output, files["z/pom.xml"].replace(">1<", ">2<"));
+});
+
+test("an edit cannot change the project version or a catalog plugin", () => {
+  const body = dependency("g", "a", "${revision}");
+  const project = pom(body, "<revision>1</revision>").replace(
+    "<project>",
+    "<project><version>${revision}</version>",
+  );
+  const targets = { "g:a": "2" };
+  assertThrows(() => rewriteJavaManifest("pom.xml", project, targets), "revision");
+  const catalog = '[versions]\nv="1"\n[libraries]\na={ module="g:a", version.ref="v" }\n';
+  const pluginRefs = [
+    'version.ref="v"',
+    'version . ref="v"',
+    'version = { ref = "v" }',
+    '"version"."ref"="v"',
+  ];
+  for (const ref of pluginRefs) {
+    const variant = catalog + '[ plugins ]\nx={ id="x", ' + ref + " }";
+    assertThrows(
+      () => rewriteJavaManifest("gradle/libs.versions.toml", variant, targets),
+      "shared property v",
+    );
+  }
+});
+
+test("Maven and Gradle use the owning manager's ordering independent of metadata order", async () => {
+  const cases = [
+    ["maven", "1.0", "1.0.0", "1.0"],
+    ["maven", "1.0-rc1", "1-rc2", "1-rc2"],
+    ["gradle", "1.1", "1.1.0", "1.1.0"],
+    ["maven", "1.0-jdk8", "2.0-jdk17", "1.0-jdk8"],
+  ];
+  for (const [packageManager, current, other, expected] of cases) {
+    let releases = [current, other];
+    const fetch = () => Promise.resolve(metadata(releases));
+    const provider = new JavaProvider({ fetch, packageManager });
+    assert.equal(await provider.getLatestVersion("g:a", current), expected);
+    releases = releases.toReversed();
+    assert.equal(await provider.getLatestVersion("g:a", current), expected);
+  }
+});
+
+test("separate targets use distinct caches and discover nested Gradle builds", async () => {
+  const files = {
+    "pom.xml": pom(dependency("g", "a", "1.1")),
+    "app/build.gradle.kts": 'implementation("g:a:1.1")',
+  };
+  const options = projectFiles("managers", files);
+  mockCentral(["1.1.0"]);
+  await checkFiles({ ...options, packageManager: "maven", files: ["pom.xml"] });
+  await checkFiles({ ...options, packageManager: "gradle", files: ["**/build.gradle.kts"] });
+  assert.equal(readFileSync(join(options.rootDir, "pom.xml"), "utf8"), files["pom.xml"]);
+  assert.equal(
+    readFileSync(join(options.rootDir, "app/build.gradle.kts"), "utf8"),
+    'implementation("g:a:1.1.0")',
+  );
+});
+
+test("Java levels compare numeric release components", async () => {
+  const original = pom(dependency("g", "a", "1.2-jre"));
+  const options = projectFiles("levels", { "pom.xml": original });
+  const path = join(options.rootDir, "pom.xml");
+  mockCentral(["1.3-jre"]);
+  await checkFiles({ ...options, level: "patch" });
+  assert.equal(readFileSync(path, "utf8"), original);
+  await checkFiles({ ...options, level: "minor" });
+  assert.equal(readFileSync(path, "utf8"), original.replace("1.2-jre", "1.3-jre"));
+});
+
+test("metadata versions must belong to the requested artifact", () => {
+  const xml =
+    "<metadata><groupId>g</groupId><artifactId>a</artifactId><version>9</version>" +
+    "<versioning><versions><version>2</version></versions></versioning></metadata>";
+  assert.deepEqual(readMetadataVersions(xml, "g:a"), ["2"]);
+  assertThrows(() => readMetadataVersions(xml, "g:b"), "g:b");
+  assertThrows(() => readMetadataVersions(xml.slice(0, -2), "g:a"), "metadata");
+  assertThrows(() => readMetadataVersions("<html>ok</html>", "g:a"), "metadata");
+});
+
+test("Maven scopes isolate profiles and plugin configuration", () => {
+  const dep = dependency("g", "a", "${v}");
+  const profile =
+    "<profiles><profile><properties><v>2</v></properties><dependencies>" +
+    dep +
+    "</dependencies></profile></profiles>";
+  const plugin =
+    "<build><plugins><plugin><dependencies>" +
+    dependency("g", "tool", "1.2+3") +
+    "</dependencies><configuration><dependencies>" +
+    dependency("g", "ignore", "4") +
+    "</dependencies></configuration></plugin></plugins></build>";
+  const project = pom(dependency("g", "outside", "${v}")).replace(
+    "</project>",
+    profile + plugin + "</project>",
+  );
+  const manifest = parseManifest("pom.xml", project);
+  assert.deepEqual(manifest.dependencies, { "g:a": "2" });
+  assert.deepEqual(manifest.devDependencies, { "g:tool": "1.2+3" });
+});
+
+test("POM edits preserve UTF-8 BOM, non-ASCII comments and CRLF and reject other encodings", async () => {
+  const original =
+    "\ufeff<!-- café 🐙 -->\r\n" + pom(dependency("g", "a", "1")).replaceAll("\n", "\r\n");
+  const options = projectFiles("encoding", { "pom.xml": original });
+  const policy = { ...options, codependencies: [{ "g:a": "2" }] };
+  const path = join(options.rootDir, "pom.xml");
+  await checkFiles(policy);
+  assert.deepEqual(readFileSync(path), Buffer.from(original.replace(">1<", ">2<")));
+  const unsupported =
+    '<?xml version="1.0" encoding="ISO-8859-1"?>' + pom(dependency("g", "a", "1"));
+  writeFileSync(path, unsupported);
+  await assert.rejects(checkFiles(policy), /encoding/i);
+  assert.equal(readFileSync(path, "utf8"), unsupported);
+});
+
+test("Gradle only updates literal calls at their original offsets", () => {
+  const script = [
+    'println("g:a:1") // implementation("g:a:1")',
+    '/*\nimplementation("g:a:1")\n*/',
+    '/* disabled /* reason */\nimplementation("g:a:1")\n*/',
+    'val example = """\ntestImplementation("g:a:1")\n"""',
+    'implementation("g:a:1" + extra)',
+    'implementation("g:a:$version")',
+    'implementation("g:a:1.+")',
+    'dependencies { testImplementation("g:a:1:tests@jar") }',
+    'testImplementation(\n  "g:b:2"\n)',
+  ].join("\r\n");
+  const manifest = parseManifest("build.gradle.kts", script);
+  assert.deepEqual(manifest.dependencies, {});
+  assert.deepEqual(manifest.devDependencies, { "g:a": "1", "g:b": "2" });
+  const expected = script.replace("1:tests", "3:tests").replace("g:b:2", "g:b:4");
+  assert.equal(
+    rewriteJavaManifest("build.gradle.kts", script, { "g:a": "3", "g:b": "4" }),
+    expected,
+  );
+});
+
+test("catalog offsets ignore comments and rich constraints", () => {
+  const content = [
+    "[versions]",
+    '"lib.v" = "1"',
+    "[libraries]",
+    '"a.a" = { module="g:a", version.ref="lib.v" }',
+    'b = { module="g:b", version="1" } # old version="0"',
+    'c = { module="g:c", version={ strictly="1", prefer="2" } }',
+  ].join("\r\n");
+  const path = "gradle/libs.versions.toml";
+  assert.deepEqual(parseManifest(path, content).dependencies, { "g:a": "1", "g:b": "1" });
+  const expected = content.replace('= "1"', '= "3"').replace('version="1"', 'version="4"');
+  assert.equal(rewriteJavaManifest(path, content, { "g:a": "3", "g:b": "4" }), expected);
+});
+
+test("reactor parents are local and inherited references block a parent edit", async () => {
+  const coordinates = "<groupId>g</groupId><artifactId>parent</artifactId><version>1</version>";
+  const project = pom(dependency("g", "a", "${v}"), "<v>1</v>").replace(
+    "<project>",
+    "<project>" + coordinates,
+  );
+  const child = pom(dependency("g", "other", "${v}")).replace(
+    "<project>",
+    "<project><parent>" + coordinates + "</parent>",
+  );
+  const files = { "pom.xml": project, "child/pom.xml": child };
+  const options = projectFiles("reactor", files);
+  const lookup = mockCentral(["2"]);
+  await assert.rejects(checkFiles(options), /shared property v/);
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal(readFileSync(join(options.rootDir, "pom.xml"), "utf8"), project);
+  assert.equal(readFileSync(join(options.rootDir, "child/pom.xml"), "utf8"), child);
+});
+
+test("a module outside the selected file set makes a shared property ambiguous", async () => {
+  const modules = "<modules><module>app</module></modules>";
+  const profile = "<profiles><profile><id>extra</id>" + modules + "</profile></profiles>";
+  const project = pom(dependency("g", "a", "${v}"), "<v>1</v>");
+  for (const declaration of [modules, profile]) {
+    const body = project.replace("</project>", declaration + "</project>");
+    const options = projectFiles("incomplete", { "pom.xml": body });
+    await assert.rejects(
+      checkFiles({ ...options, codependencies: [{ "g:a": "2" }] }),
+      /shared property v/,
+    );
+    assert.equal(readFileSync(join(options.rootDir, "pom.xml"), "utf8"), body);
+  }
+});
+
+test("missing nested modules protect inherited versions in the root POM", async () => {
+  const id = "<groupId>g</groupId><artifactId>root</artifactId><version>1</version>";
+  const parent = pom(dependency("g", "a", "${v}"), "<v>1</v>").replace(
+    "<project>",
+    "<project>" + id,
+  );
+  const child =
+    "<project><parent>" +
+    id +
+    "</parent><artifactId>child</artifactId>" +
+    "<modules><module>missing</module></modules></project>";
+  const options = projectFiles("missing-nested", { "pom.xml": parent, "child/pom.xml": child });
+  await assert.rejects(
+    checkFiles({ ...options, codependencies: [{ "g:a": "2" }] }),
+    /shared property v/,
+  );
+  assert.equal(readFileSync(join(options.rootDir, "pom.xml"), "utf8"), parent);
 });

@@ -47,15 +47,7 @@ export interface ArgumentResult extends ArgumentState {
   nextIndex: number;
 }
 
-export type WorkflowArea =
-  | "node"
-  | "python"
-  | "go"
-  | "rust"
-  | "ruby"
-  | "java"
-  | "docker"
-  | "infrastructure";
+export type WorkflowArea = "node" | "python" | "go" | "rust" | "ruby" | "docker" | "infrastructure";
 
 export interface WorkflowDefinition {
   area: WorkflowArea;

@@ -10,9 +10,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { RubyProvider } from "../../../../src/providers/ruby";
 import { parseManifest } from "../../../../src/providers/ruby/utils";
 import { checkFiles } from "../../../../src/manifest";
@@ -27,8 +25,7 @@ import {
 
 const root = join(import.meta.dirname, ".tmp-ruby");
 const source = 'source "https://rubygems.org"\n';
-const sources = join(tmpdir(), `cdp-ruby-sources-${process.pid}`);
-const repository = join(sources, "repository");
+const repository = join(root, "repository");
 const gemRepositoryScript = `require "rubygems"; require "zlib"; require "fileutils"; require "json"
 Dir.chdir(ARGV[0]) do
   FileUtils.mkdir_p("quick/Marshal.4.8")
@@ -49,14 +46,10 @@ Dir.chdir(ARGV[0]) do
 end`;
 
 before(() => {
-  mkdirSync(root, { recursive: true });
   mkdirSync(repository, { recursive: true });
   execFileSync("ruby", ["-e", gemRepositoryScript, repository], { stdio: "pipe" });
 });
-after(() => {
-  rmSync(root, { recursive: true, force: true });
-  rmSync(sources, { recursive: true, force: true });
-});
+after(() => rmSync(root, { recursive: true, force: true }));
 
 const localProject = (name: string, filename = "Gemfile"): string => {
   const project = join(root, name);
@@ -64,7 +57,7 @@ const localProject = (name: string, filename = "Gemfile"): string => {
   const path = join(project, filename);
   writeFileSync(
     path,
-    `source ${JSON.stringify(pathToFileURL(repository).href)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
+    `source ${JSON.stringify(`file://${repository}`)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
   );
   execFileSync("bundle", ["lock", "--gemfile", path], { stdio: "pipe" });
   return path;
@@ -160,6 +153,34 @@ test("shared dry-run and update preserve Ruby range precision", async () => {
   assert.strictEqual(readFileSync(path, "utf8"), `${source}gem "rack", "~> 1.5"\n`);
 });
 
+[
+  { target: "2", expected: "~> 2.0.0" },
+  { target: "2.0", expected: "~> 2.0.0" },
+  { target: "2.0.beta1", expected: "~> 2.0.0.beta.1" },
+].forEach(({ target, expected }) => {
+  test(`pessimistic updates preserve precision for shortened target ${target}`, async () => {
+    const project = join(root, `pessimistic-${target}`);
+    mkdirSync(project, { recursive: true });
+    const path = join(project, "Gemfile");
+    const content = `${source}gem "rack", "~> 1.4.0"\n`;
+    writeFileSync(path, content);
+    const options = {
+      rootDir: project,
+      language: "ruby" as const,
+      codependencies: [{ rack: target }],
+      update: true,
+      lockfile: false,
+      silent: true,
+      format: "json" as const,
+    };
+    const preview = await checkFiles({ ...options, dryRun: true });
+    assert.strictEqual(preview[0].installed, expected);
+    assert.strictEqual(readFileSync(path, "utf8"), content);
+    await checkFiles(options);
+    assert.strictEqual(readFileSync(path, "utf8"), `${source}gem "rack", "${expected}"\n`);
+  });
+});
+
 test("Ruby writer preserves groups, comments, CRLF and unrelated code", () => {
   const path = join(root, "Gemfile");
   const content = `${source}group :test do\n  gem("rack", "~> 3.0.0", require: false) # keep\nend\n`;
@@ -191,6 +212,50 @@ test("failed Ruby rewrites preserve the original manifest", () => {
   assert.strictEqual(readFileSync(path, "utf8"), content);
 });
 
+test("exclusive lower bounds admit an explicit target at the boundary", async () => {
+  const project = join(root, "exclusive-bound");
+  mkdirSync(project, { recursive: true });
+  const path = join(project, "Gemfile");
+  const content = `${source}gem "rack", "> 1.0"\n`;
+  writeFileSync(path, content);
+  const options = {
+    rootDir: project,
+    language: "ruby" as const,
+    codependencies: [{ rack: "1.0" }],
+    lockfile: false,
+    silent: true,
+    format: "json" as const,
+  };
+  const preview = await checkFiles(options);
+  assert.strictEqual(preview[0].willUpdate, true);
+  assert.strictEqual(preview[0].installed, ">= 1.0");
+  await checkFiles({ ...options, update: true });
+  assert.strictEqual(readFileSync(path, "utf8"), `${source}gem "rack", ">= 1.0"\n`);
+  assert.strictEqual(constructExpectedVersion("> 1.0", "0.9", "ruby"), ">= 0.9");
+  assert.strictEqual(constructExpectedVersion("> 1.0", "1.1", "ruby"), "> 1.0");
+});
+
+test("patch updates accept Ruby versions with omitted zero segments", async () => {
+  const project = join(root, "short-version");
+  mkdirSync(project, { recursive: true });
+  const path = join(project, "Gemfile");
+  writeFileSync(path, `${source}gem "rack", "1"\n`);
+  const diffs = await checkFiles({
+    rootDir: project,
+    language: "ruby",
+    codependencies: [{ rack: "1.0.1" }],
+    level: "patch",
+    update: true,
+    lockfile: false,
+    silent: true,
+    format: "json",
+  });
+  assert.strictEqual(diffs[0].willUpdate, true);
+  assert.strictEqual(readFileSync(path, "utf8"), `${source}gem "rack", "1.0.1"\n`);
+  assert.strictEqual(isWithinLevel("1", "1.1.0", "patch", "ruby"), false);
+  assert.strictEqual(isWithinLevel("1", "2.0.0", "minor", "ruby"), false);
+});
+
 describe("Ruby requirement policies", () => {
   test("preserves pessimistic requirement precision", () => {
     assert.strictEqual(constructExpectedVersion("~> 1.4", "1.5.3", "ruby"), "~> 1.5");
@@ -218,7 +283,7 @@ describe("Ruby requirement policies", () => {
 
 test("Bundler resolves a configured gem source and regenerates its lockfile", async () => {
   const path = localProject("local-source");
-  const broadRequirement = `source ${JSON.stringify(pathToFileURL(repository).href)}\ngem "cdp-ruby-fixture", ">= 1.0"\n`;
+  const broadRequirement = `source ${JSON.stringify(`file://${repository}`)}\ngem "cdp-ruby-fixture", ">= 1.0"\n`;
   writeFileSync(path, broadRequirement);
   const provider = new RubyProvider(path);
   assert.strictEqual(await provider.getLatestVersion("cdp-ruby-fixture", "1.0.0"), "2.0.0");
@@ -393,14 +458,14 @@ test("Ruby cache follows the current prerelease selection context", async () => 
 
 test("multiple Gemfiles resolve development gems through their owning source", async () => {
   localProject("multi/a");
-  const other = join(sources, "other-repository");
+  const other = join(root, "other-repository");
   mkdirSync(other, { recursive: true });
   execFileSync("ruby", ["-e", gemRepositoryScript, other, "cdp-other-fixture"], { stdio: "pipe" });
   const project = join(root, "multi/b");
   mkdirSync(project, { recursive: true });
   writeFileSync(
     join(project, "Gemfile"),
-    `source ${JSON.stringify(pathToFileURL(other).href)}\ngroup :test do\n  gem "cdp-other-fixture", "1.0.0"\nend\n`,
+    `source ${JSON.stringify(`file://${other}`)}\ngroup :test do\n  gem "cdp-other-fixture", "1.0.0"\nend\n`,
   );
   const diffs = await checkFiles({
     rootDir: join(root, "multi"),
@@ -450,7 +515,7 @@ test("development gems retain per-manifest stable and prerelease resolutions", a
 
 test("conflicting sources for one Ruby version require separate targets", async () => {
   localProject("conflict/a");
-  const other = join(sources, "conflicting-repository");
+  const other = join(root, "conflicting-repository");
   mkdirSync(other, { recursive: true });
   execFileSync(
     "ruby",
@@ -461,7 +526,7 @@ test("conflicting sources for one Ruby version require separate targets", async 
   mkdirSync(project, { recursive: true });
   writeFileSync(
     join(project, "Gemfile"),
-    `source ${JSON.stringify(pathToFileURL(other).href)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
+    `source ${JSON.stringify(`file://${other}`)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
   );
   await assert.rejects(
     checkFiles({

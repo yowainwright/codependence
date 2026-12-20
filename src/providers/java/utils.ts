@@ -1,110 +1,38 @@
 import { basename } from "node:path";
 import type {
   DependencyManifest,
-  JavaFetch,
+  ResolvedDependencyVersions,
   JavaManifestEntry,
-  JavaSectionTarget,
+  JavaSource,
   JavaVersionOccurrence,
   JavaVersionSpan,
 } from "../types";
 import {
   JAVA_PATTERNS,
+  GRADLE_QUALIFIER_RANKS,
   MAVEN_DEV_SCOPES,
-  MAVEN_ELEMENTS,
-  MAVEN_PLUGIN_DEPENDENCY,
+  MAVEN_DEFAULT_PLUGIN_GROUP,
+  MAVEN_XML_TOKEN,
   VERSION_QUALIFIER_RANKS,
 } from "./constants";
 
-type MavenElement = {
-  readonly name: string;
-  readonly group: string;
-  readonly masked: readonly string[];
-  readonly section: JavaSectionTarget;
+type XmlElement = {
+  name: string;
+  start: number;
+  end: number;
+  value: string;
+  children: XmlElement[];
 };
-type MavenProperties = Map<string, JavaVersionSpan | null>;
-type MavenVersion = JavaVersionSpan & { readonly property?: string };
+
+type JavaManager = "gradle" | "maven";
+
+type MavenProperties = Map<string, XmlElement | undefined>;
 
 export const capabilities = {
   supportsLatestResolution: true,
   supportsPreciseMode: true,
-  versionStrategy: "semver",
+  versionStrategy: "java",
 } as const;
-
-export const defaultFetch: JavaFetch = globalThis.fetch.bind(globalThis);
-
-const blank = (text: string): string => text.replace(/[^\n]/g, " ");
-
-const isCoordinatePart = (value: string | undefined): value is string =>
-  JAVA_PATTERNS.COORDINATE_PART.test(value ?? "");
-
-export const isLiteralVersion = (value: string): boolean => {
-  const isLiteral = JAVA_PATTERNS.LITERAL_VERSION.test(value);
-  const hasNumber = JAVA_PATTERNS.HAS_NUMBER.test(value);
-  const isStatic = hasNumber && !JAVA_PATTERNS.DYNAMIC_VERSION.test(value);
-  return isLiteral && isStatic;
-};
-
-export const isStableVersion = (version: string): boolean =>
-  !JAVA_PATTERNS.PRERELEASE.test(version);
-
-const versionFamily = (version: string): string => {
-  const release = JAVA_PATTERNS.RELEASE_PREFIX.exec(version)?.[0] ?? "";
-  const suffix = version.slice(release.length);
-  const qualifiers = suffix.replace(JAVA_PATTERNS.PRERELEASE_QUALIFIER, "");
-  return qualifiers.replace(/\d+/g, "#").toLowerCase();
-};
-
-const paddingToken = (other: string): string => {
-  const isNumeric = JAVA_PATTERNS.NUMERIC_TOKEN.test(other);
-  return isNumeric ? "0" : "";
-};
-
-const tokenRank = (token: string): number =>
-  VERSION_QUALIFIER_RANKS[token] ?? VERSION_QUALIFIER_RANKS[""];
-
-const compareTokens = (left: string | undefined, right: string | undefined): number => {
-  const leftToken = left ?? paddingToken(right ?? "");
-  const rightToken = right ?? paddingToken(left ?? "");
-  const leftNumeric = JAVA_PATTERNS.NUMERIC_TOKEN.test(leftToken);
-  const rightNumeric = JAVA_PATTERNS.NUMERIC_TOKEN.test(rightToken);
-  const isNumericPair = leftNumeric && rightNumeric;
-  if (isNumericPair) return Number(leftToken) - Number(rightToken);
-  if (leftNumeric) return 1;
-  if (rightNumeric) return -1;
-  const rankDifference = tokenRank(leftToken) - tokenRank(rightToken);
-  if (rankDifference !== 0) return rankDifference;
-  return leftToken.localeCompare(rightToken);
-};
-
-const versionTokens = (version: string): string[] =>
-  version
-    .toLowerCase()
-    .split(JAVA_PATTERNS.VERSION_TOKEN_SEPARATOR)
-    .filter((token) => token.length > 0);
-
-export const compareJavaVersions = (left: string, right: string): number => {
-  const leftTokens = versionTokens(left);
-  const rightTokens = versionTokens(right);
-  const length = Math.max(leftTokens.length, rightTokens.length);
-  for (let index = 0; index < length; index++) {
-    const difference = compareTokens(leftTokens[index], rightTokens[index]);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-};
-
-export const latestJavaVersion = (versions: string[], current = ""): string => {
-  const family = current ? versionFamily(current) : undefined;
-  const allowsPrerelease = !isStableVersion(current);
-  const candidates = versions.filter((version) => {
-    const isAllowed = allowsPrerelease || isStableVersion(version);
-    const isSameFamily = family === undefined || versionFamily(version) === family;
-    return isAllowed && isSameFamily;
-  });
-  const latest = candidates.toSorted(compareJavaVersions).at(-1) ?? "";
-  const isDowngrade = Boolean(latest) && compareJavaVersions(latest, current) < 0;
-  return isDowngrade ? current : latest;
-};
 
 export const metadataUrl = (repositoryUrl: string, coordinate: string): string => {
   const [groupId, artifactId] = coordinate.split(":");
@@ -112,121 +40,360 @@ export const metadataUrl = (repositoryUrl: string, coordinate: string): string =
   return `${repositoryUrl}/${groupPath}/${artifactId}/maven-metadata.xml`;
 };
 
-export const readMetadataVersions = (xml: string): string[] =>
-  Array.from(xml.matchAll(JAVA_PATTERNS.METADATA_VERSION), (match) => match[1]);
-
-const xmlChild = (body: string, offset: number, name: string): JavaVersionSpan | undefined => {
-  const match = new RegExp(`<${name}>([^<]*)</${name}>`).exec(body);
-  if (!match) return undefined;
-  const raw = match[1];
-  const value = raw.trim();
-  const valueOffset = match.index + name.length + 2 + raw.indexOf(value);
-  const start = offset + valueOffset;
-  return { value, start, end: start + value.length };
+export const readMetadataVersions = (xml: string, coordinate: string): string[] => {
+  const root = readXml(xml, "metadata");
+  const group = xmlChild(root, "groupId")?.value;
+  const artifact = xmlChild(root, "artifactId")?.value;
+  const mismatch = group + ":" + artifact !== coordinate;
+  const lists = xmlChildren(root, "versioning/versions");
+  const versions = lists[0]?.children ?? [];
+  const malformed = versions.some((item) => item.name !== "version" || !item.value);
+  const missing = lists.length !== 1 || !versions.length;
+  const invalid = mismatch || missing || malformed;
+  if (invalid) throw new Error("Invalid Maven metadata for " + coordinate);
+  return versions.map(({ value }) => value);
 };
 
-const maskElements = (body: string, names: readonly string[]): string =>
-  names.reduce((masked, name) => {
-    const element = new RegExp(`<${name}\\b[^>]*>[\\s\\S]*?</${name}>`, "g");
-    return masked.replace(element, blank);
-  }, body);
+export const latestJavaVersion = (
+  versions: string[],
+  current = "",
+  manager: JavaManager = "maven",
+): string => {
+  const family = current ? versionFamily(current) : undefined;
+  const allowsPrerelease = !isStableVersion(current);
+  const candidates = versions.filter((version) => {
+    const isAllowed = allowsPrerelease || isStableVersion(version);
+    const isSameFamily = family === undefined || versionFamily(version) === family;
+    const eligible = isLiteralVersion(version) && isAllowed && isSameFamily;
+    return eligible;
+  });
+  return candidates.reduce((best, version) => {
+    if (!best) return version;
+    const newer = compareJavaVersions(version, best, manager) > 0;
+    return newer ? version : best;
+  }, current);
+};
 
-const propertyDeclarations = (block: RegExpExecArray) => {
-  const blockOffset = block.index + "<properties>".length;
-  const declarations = Array.from(block[1].matchAll(JAVA_PATTERNS.XML_PROPERTY));
-  return declarations.map((property) => {
-    const name = property[1];
-    const span = xmlChild(property[0], blockOffset + property.index, name);
-    return { name, span };
+export const parseManifest = (filePath: string, content: string): DependencyManifest => {
+  return manifestForOccurrences(filePath, javaSource(filePath, content).occurrences);
+};
+
+export const manifestForOccurrences = (
+  filePath: string,
+  occurrences: JavaVersionOccurrence[],
+): DependencyManifest => {
+  const runtimeNames = new Set(
+    occurrences.filter(({ section }) => section === "dependencies").map(({ name }) => name),
+  );
+  const dependencies: Record<string, string> = {};
+  const devDependencies: Record<string, string> = {};
+  occurrences.forEach(({ name, value }) => {
+    const section = runtimeNames.has(name) ? dependencies : devDependencies;
+    section[name] ??= value;
+  });
+  const versions = Array.from(groupVersions(occurrences)).filter(([, values]) => values.size > 1);
+  const manifest: DependencyManifest = { filePath, dependencies, devDependencies };
+  if (versions.length === 0) return manifest;
+  const dependencyVersions = versions.map(([name, values]) => [name, Array.from(values)]);
+  return { ...manifest, dependencyVersions: Object.fromEntries(dependencyVersions) };
+};
+
+export const rewriteJavaManifest = (
+  filePath: string,
+  content: string,
+  targets: Record<string, string>,
+  resolved: ResolvedDependencyVersions = {},
+): string => {
+  return renderJavaSource(javaSource(filePath, content), targets, resolved);
+};
+
+export const renderJavaSource = (
+  source: JavaSource,
+  targets: Record<string, string>,
+  resolved: ResolvedDependencyVersions,
+): string => {
+  const { occurrences, content, blocked } = source;
+  const edits = javaEdits(occurrences, targets, resolved);
+  for (const edit of edits) {
+    const conflict = edit.property && blocked.has(edit.property);
+    if (conflict) throw new Error("Cannot safely update shared property " + edit.property);
+  }
+  const ordered = edits.toSorted((left, right) => right.start - left.start);
+  return ordered.reduce(
+    (updated, { start, end, value }) => `${updated.slice(0, start)}${value}${updated.slice(end)}`,
+    content,
+  );
+};
+
+export const javaSource = (filePath: string, content: string): JavaSource => {
+  const filename = basename(filePath);
+  const blocked = new Set<string>();
+  if (filename.endsWith(".toml")) {
+    const occurrences = collectCatalogOccurrences(content, blocked);
+    return { content, occurrences, blocked };
+  }
+  if (isGradleScript(filename)) {
+    const occurrences = collectGradleOccurrences(content, filename.endsWith(".kts"));
+    return { content, occurrences, blocked };
+  }
+  return mavenSource(content);
+};
+
+const compareJavaVersions = (left: string, right: string, manager: JavaManager): number => {
+  const a = versionTokens(left, manager);
+  const b = versionTokens(right, manager);
+  const length = Math.max(a.length, b.length);
+  for (let index = 0; index < length; index++) {
+    if (a[index] === undefined) return -extraPart(b[index], manager);
+    if (b[index] === undefined) return extraPart(a[index], manager);
+    const difference = compareParts(a[index], b[index], manager);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+};
+
+const isStableVersion = (version: string): boolean => !JAVA_PATTERNS.PRERELEASE.test(version);
+
+const versionFamily = (version: string): string => {
+  const release = JAVA_PATTERNS.RELEASE_PREFIX.exec(version)?.[0] ?? "";
+  const suffix = version.slice(release.length);
+  const qualifiers = suffix.replace(JAVA_PATTERNS.PRERELEASE_QUALIFIER, "");
+  return qualifiers.toLowerCase();
+};
+
+const extraPart = (part: string, manager: JavaManager): number => {
+  if (JAVA_PATTERNS.NUMERIC_TOKEN.test(part)) return 1;
+  if (manager === "gradle") return -1;
+  return compareParts(part, "", manager);
+};
+
+const compareParts = (left: string, right: string, manager: JavaManager): number => {
+  const a = JAVA_PATTERNS.NUMERIC_TOKEN.test(left);
+  const b = JAVA_PATTERNS.NUMERIC_TOKEN.test(right);
+  const numeric = a && b;
+  if (numeric) return Number(BigInt(left) - BigInt(right));
+  if (a) return 1;
+  if (b) return -1;
+  const gradle = manager === "gradle";
+  const ranks = gradle ? GRADLE_QUALIFIER_RANKS : VERSION_QUALIFIER_RANKS;
+  const fallback = gradle ? 0 : 8;
+  const rankA = ranks[left.toLowerCase()] ?? fallback;
+  const rankB = ranks[right.toLowerCase()] ?? fallback;
+  if (rankA !== rankB) return rankA - rankB;
+  if (rankA !== fallback) return 0;
+  if (left === right) return 0;
+  if (left > right) return 1;
+  return -1;
+};
+
+const versionTokens = (version: string, manager: JavaManager): string[] => {
+  if (manager === "gradle") return version.split(/[.\-_+]|(?<=\d)(?=[a-z])|(?<=[a-z])(?=\d)/i);
+  const normalized = version.toLowerCase().replace(/(?<=\d)(?=[a-z])|(?<=[a-z])(?=\d)/g, "-");
+  return normalized.split(/[-_]/).flatMap((group) => {
+    const tokens = group.split(".");
+    const end = tokens.findLastIndex((part) => !/^(?:0+|final|ga|release|)$/.test(part));
+    return tokens.slice(0, end + 1);
   });
 };
 
-const mavenProperties = (content: string): MavenProperties => {
-  const blocks = Array.from(content.matchAll(JAVA_PATTERNS.XML_PROPERTIES));
-  const declarations = blocks.flatMap(propertyDeclarations);
-  const properties: MavenProperties = new Map();
-  declarations.forEach(({ name, span }) => {
-    const isDuplicate = properties.has(name);
-    properties.set(name, isDuplicate ? null : (span ?? null));
-  });
+const mavenSource = (content: string): JavaSource => {
+  const project = readXml(content, "project");
+  const properties = mavenProperties(project);
+  const profiles = xmlChildren(project, "profiles/profile");
+  const occurrences = scopeOccurrences(project, properties).concat(
+    profiles.flatMap((profile) => scopeOccurrences(profile, mavenProperties(profile, properties))),
+  );
+  const consumed = new Set(occurrences.map(({ reference }) => reference));
+  const source = content.replace(JAVA_PATTERNS.XML_COMMENT, blank);
+  const blocked = new Set<string>();
+  const inherited = new Set<string>();
+  for (const ref of source.matchAll(/\$\{([\w.-]+)\}/g)) {
+    if (consumed.has(ref.index)) continue;
+    blocked.add(ref[1]);
+    if (!properties.has(ref[1])) inherited.add(ref[1]);
+  }
+  const parent = xmlChild(project, "parent");
+  const projectId = identity(project, parent);
+  const parentId = identity(parent);
+  const modules = [project, ...profiles]
+    .flatMap((scope) => xmlChildren(scope, "modules/module"))
+    .map(({ value }) => value);
+  return { content, occurrences, blocked, inherited, parentId, projectId, modules };
+};
+
+const blank = (text: string): string => text.replace(/[^\n]/g, " ");
+
+const mavenProperties = (scope: XmlElement, inherited?: MavenProperties): MavenProperties => {
+  const properties = new Map(inherited);
+  const local = new Set<string>();
+  for (const block of xmlChildren(scope, "properties")) {
+    block.children.forEach((item) => {
+      const duplicate = local.has(item.name);
+      properties.set(item.name, duplicate ? undefined : item);
+      local.add(item.name);
+    });
+  }
   return properties;
 };
 
-const mavenVersion = (declared: JavaVersionSpan, properties: MavenProperties) => {
-  const reference = JAVA_PATTERNS.PROPERTY_REFERENCE.exec(declared.value);
-  if (!reference) return isLiteralVersion(declared.value) ? declared : undefined;
-  const property = properties.get(reference[1]);
-  if (!property) return undefined;
-  if (!isLiteralVersion(property.value)) return undefined;
-  const version: MavenVersion = { ...property, property: reference[1] };
-  return version;
+const scopeOccurrences = (scope: XmlElement, properties: MavenProperties) => {
+  const parents = scope.name === "project" ? xmlChildren(scope, "parent") : [];
+  const runtime = parents.concat(
+    xmlChildren(scope, "dependencies/dependency"),
+    xmlChildren(scope, "dependencyManagement/dependencies/dependency"),
+  );
+  const plugins = xmlChildren(scope, "build/plugins/plugin").concat(
+    xmlChildren(scope, "build/pluginManagement/plugins/plugin"),
+  );
+  const tools = plugins.concat(
+    plugins.flatMap((plugin) => xmlChildren(plugin, "dependencies/dependency")),
+    xmlChildren(scope, "build/extensions/extension"),
+  );
+  const dependencies = runtime.flatMap((item) => mavenOccurrence(item, properties, false));
+  return dependencies.concat(tools.flatMap((item) => mavenOccurrence(item, properties, true)));
 };
 
 const mavenOccurrence = (
-  match: RegExpExecArray,
-  context: { element: MavenElement; properties: MavenProperties },
-): JavaVersionOccurrence | undefined => {
-  const { element, properties } = context;
-  const offset = match.index + element.name.length + 2;
-  const body = maskElements(match[1], element.masked);
-  const groupId = xmlChild(body, offset, "groupId")?.value ?? element.group;
-  const artifactId = xmlChild(body, offset, "artifactId")?.value;
-  const declared = xmlChild(body, offset, "version");
-  const hasCoordinate = isCoordinatePart(groupId) && isCoordinatePart(artifactId);
-  const isDeclared = hasCoordinate && declared !== undefined;
-  if (!isDeclared) return undefined;
-  const version = mavenVersion(declared, properties);
-  if (!version) return undefined;
-  const scope = xmlChild(body, offset, "scope")?.value ?? "";
-  const section = MAVEN_DEV_SCOPES.has(scope) ? "devDependencies" : element.section;
-  return { ...version, name: `${groupId}:${artifactId}`, section };
-};
-
-const elementOccurrences = (
-  content: string,
-  context: { element: MavenElement; properties: MavenProperties },
+  element: XmlElement,
+  properties: MavenProperties,
+  dev: boolean,
 ): JavaVersionOccurrence[] => {
-  const { name } = context.element;
-  const pattern = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, "g");
-  const matches = Array.from(content.matchAll(pattern));
-  return matches.flatMap((match) => mavenOccurrence(match, context) ?? []);
+  const fallback = element.name === "plugin" ? MAVEN_DEFAULT_PLUGIN_GROUP : "";
+  const group = xmlChild(element, "groupId")?.value ?? fallback;
+  const artifact = xmlChild(element, "artifactId")?.value;
+  const declared = xmlChild(element, "version");
+  const coordinate = isCoordinatePart(group) && isCoordinatePart(artifact);
+  const supported = coordinate && declared;
+  if (!supported) return [];
+  const property = JAVA_PATTERNS.PROPERTY_REFERENCE.exec(declared.value)?.[1];
+  const version = property ? properties.get(property) : declared;
+  const literal = version && isLiteralVersion(version.value);
+  if (!literal) return [];
+  const { value, start, end } = version;
+  const scope = xmlChild(element, "scope")?.value ?? "";
+  const development = dev || MAVEN_DEV_SCOPES.has(scope);
+  const section = development ? "devDependencies" : "dependencies";
+  const name = group + ":" + artifact;
+  const parent = element.name === "parent";
+  return [{ name, section, value, start, end, property, parent, reference: declared.start }];
 };
 
-const maskedText = (content: string, masked: string): string =>
-  content.replace(/[^\n]/g, (char, index: number) => (char === masked[index] ? " " : char));
+const identity = (element?: XmlElement, parent?: XmlElement) => {
+  if (!element) return undefined;
+  const group = xmlChild(element, "groupId") ?? (parent && xmlChild(parent, "groupId"));
+  const version = xmlChild(element, "version") ?? (parent && xmlChild(parent, "version"));
+  const artifact = xmlChild(element, "artifactId");
+  const known = group && version && artifact;
+  if (!known) return undefined;
+  return [group.value, artifact.value, version.value].join(":");
+};
 
-const collectMavenOccurrences = (content: string): JavaVersionOccurrence[] => {
-  const masked = content.replace(JAVA_PATTERNS.XML_COMMENT, blank);
-  const properties = mavenProperties(masked);
-  const withoutPlugins = maskElements(masked, ["plugin"]);
-  const plugins = maskedText(masked, withoutPlugins);
-  const declared = MAVEN_ELEMENTS.flatMap((element) => {
-    const source = element.name === "dependency" ? withoutPlugins : masked;
-    return elementOccurrences(source, { element, properties });
+const readXml = (text: string, root: string): XmlElement => {
+  const encoding = /^\s*<\?xml\s+[^?]*encoding\s*=\s*["']([^"']+)/i.exec(text)?.[1];
+  const unsupported = encoding && !/^utf-?8$/i.test(encoding);
+  if (unsupported) throw new Error("Unsupported XML encoding " + encoding);
+  const invalid = new Error("Malformed XML " + root);
+  const document: XmlElement = { name: "", start: 0, end: 0, value: "", children: [] };
+  const stack = [document];
+  let offset = 0;
+  for (const token of text.matchAll(MAVEN_XML_TOKEN)) {
+    const [tag, closing, name, empty] = token;
+    const parent = stack.at(-1)!;
+    const raw = text.slice(offset, token.index);
+    const outside = parent === document && raw.trim();
+    const malformed = /</.test(raw) || outside;
+    if (malformed) throw invalid;
+    offset = token.index + tag.length;
+    if (!name) continue;
+    if (closing) {
+      if (parent.name !== name) throw invalid;
+      const body = text.slice(parent.start, token.index);
+      parent.value = parent.children.length ? "" : body.trim();
+      parent.start += body.length - body.trimStart().length;
+      parent.end = parent.start + parent.value.length;
+      stack.length--;
+      continue;
+    }
+    const child: XmlElement = { name, start: offset, end: offset, value: "", children: [] };
+    parent.children[parent.children.length] = child;
+    if (!empty) stack[stack.length] = child;
+  }
+  const complete = stack.length === 1 && document.children.length === 1;
+  const element = xmlChild(document, root);
+  const valid = complete && element && !text.slice(offset).trim();
+  if (!valid) throw invalid;
+  return element;
+};
+
+const xmlChildren = (element: XmlElement, path: string): XmlElement[] =>
+  path.split("/").reduce(descend, [element]);
+
+const xmlChild = (element: XmlElement, name: string): XmlElement | undefined =>
+  element.children.find((item) => item.name === name);
+
+const descend = (nodes: XmlElement[], tag: string): XmlElement[] =>
+  nodes.flatMap((node) => matchingChildren(node, tag));
+
+const matchingChildren = (element: XmlElement, tag: string) =>
+  element.children.filter(({ name }) => name === tag);
+
+const collectCatalogOccurrences = (
+  content: string,
+  blocked: Set<string>,
+): JavaVersionOccurrence[] => {
+  const entries = tomlEntries(content);
+  const versionSpans = sectionEntries(entries, "versions").flatMap((entry) => {
+    const span = tomlString(entry);
+    return span ? [[entry.key, span] as const] : [];
   });
-  const pluginContext = { element: MAVEN_PLUGIN_DEPENDENCY, properties };
-  return declared.concat(elementOccurrences(plugins, pluginContext));
+  const versions = new Map(versionSpans);
+  for (const entry of sectionEntries(entries, "plugins")) {
+    const ref = tomlFields(entry).get("version.ref");
+    if (ref) blocked.add(ref.value);
+  }
+  const libraries = sectionEntries(entries, "libraries");
+  return libraries.flatMap((entry) => catalogLibrary(entry, versions) ?? []);
 };
 
-const linesWithOffsets = (content: string): Array<{ line: string; offset: number }> =>
-  content.split("\n").reduce<Array<{ line: string; offset: number }>>((lines, line) => {
-    const previous = lines.at(-1);
-    const offset = previous ? previous.offset + previous.line.length + 1 : 0;
-    return lines.concat({ line, offset });
-  }, []);
+const catalogLibrary = (
+  entry: JavaManifestEntry,
+  versions: Map<string, JavaVersionSpan>,
+): JavaVersionOccurrence | undefined => {
+  const notation = tomlString(entry);
+  if (notation) return catalogNotation(notation);
+  const fields = tomlFields(entry);
+  const group = fields.get("group")?.value;
+  const artifact = fields.get("name")?.value;
+  const module = fields.get("module")?.value;
+  const separate = isCoordinatePart(group) && isCoordinatePart(artifact);
+  const identified = module || separate;
+  if (!identified) return undefined;
+  const name = module ?? `${group}:${artifact}`;
+  const property = fields.get("version.ref")?.value;
+  const version = property ? versions.get(property) : fields.get("version");
+  const isVersioned = Boolean(version) && isLiteralVersion(version?.value ?? "");
+  const isPinned = isVersioned && JAVA_PATTERNS.COORDINATE.test(name);
+  if (!isPinned) return undefined;
+  return { ...(version as JavaVersionSpan), name, section: "dependencies", property };
+};
 
 const tomlEntries = (content: string): JavaManifestEntry[] => {
-  const initial = { section: "", entries: [] as JavaManifestEntry[] };
-  const parsed = linesWithOffsets(content).reduce((state, { line, offset }) => {
+  let section = "";
+  const entries: JavaManifestEntry[] = [];
+  for (const match of content.matchAll(/[^\r\n]+/g)) {
+    const line = match[0];
     const header = JAVA_PATTERNS.TOML_SECTION.exec(line);
-    if (header) return { section: header[1], entries: state.entries };
+    if (header) section = header[1];
     const entry = JAVA_PATTERNS.TOML_ENTRY.exec(line);
-    if (!entry) return state;
-    const valueOffset = offset + line.length - entry[2].length;
-    const parsedEntry = { section: state.section, key: entry[1], value: entry[2], valueOffset };
-    return { section: state.section, entries: state.entries.concat(parsedEntry) };
-  }, initial);
-  return parsed.entries;
+    if (!entry) continue;
+    const key = entry[1] ?? entry[2] ?? entry[3];
+    const valueOffset = match.index + line.length - entry[4].length;
+    const value = entry[4].replace(JAVA_PATTERNS.TOML_COMMENT, (text, comment) =>
+      comment ? "" : text,
+    );
+    entries[entries.length] = { section, key, value, valueOffset };
+  }
+  return entries;
 };
 
 const tomlString = (entry: JavaManifestEntry): JavaVersionSpan | undefined => {
@@ -238,7 +405,8 @@ const tomlString = (entry: JavaManifestEntry): JavaVersionSpan | undefined => {
 
 const tomlFields = (entry: JavaManifestEntry): Map<string, JavaVersionSpan> => {
   const fields = Array.from(entry.value.matchAll(JAVA_PATTERNS.TOML_FIELD), (field) => {
-    const [text, name, , value] = field;
+    const [text, key, ref, , value] = field;
+    const name = ref ? key + ".ref" : key;
     const valueOffset = field.index + text.length - value.length - 1;
     const start = entry.valueOffset + valueOffset;
     return [name, { value, start, end: start + value.length }] as const;
@@ -257,64 +425,46 @@ const catalogNotation = (notation: JavaVersionSpan): JavaVersionOccurrence | und
   return { value: version, start, end: notation.end, name, section: "dependencies" };
 };
 
-const catalogLibrary = (
-  entry: JavaManifestEntry,
-  versions: Map<string, JavaVersionSpan>,
-): JavaVersionOccurrence | undefined => {
-  const notation = tomlString(entry);
-  if (notation) return catalogNotation(notation);
-  const fields = tomlFields(entry);
-  const group = fields.get("group")?.value;
-  const artifact = fields.get("name")?.value;
-  const name = fields.get("module")?.value ?? `${group}:${artifact}`;
-  const property = fields.get("version.ref")?.value;
-  const version = property ? versions.get(property) : fields.get("version");
-  const isVersioned = Boolean(version) && isLiteralVersion(version?.value ?? "");
-  const isPinned = isVersioned && JAVA_PATTERNS.COORDINATE.test(name);
-  if (!isPinned) return undefined;
-  return { ...(version as JavaVersionSpan), name, section: "dependencies", property };
-};
+const isCoordinatePart = (value: string | undefined): value is string =>
+  JAVA_PATTERNS.COORDINATE_PART.test(value ?? "");
 
 const sectionEntries = (entries: JavaManifestEntry[], name: string): JavaManifestEntry[] =>
   entries.filter(({ section }) => section === name);
 
-const collectCatalogOccurrences = (content: string): JavaVersionOccurrence[] => {
-  const entries = tomlEntries(content);
-  const versionSpans = sectionEntries(entries, "versions").flatMap((entry) => {
-    const span = tomlString(entry);
-    return span ? [[entry.key, span] as const] : [];
-  });
-  const versions = new Map(versionSpans);
-  const libraries = sectionEntries(entries, "libraries");
-  return libraries.flatMap((entry) => catalogLibrary(entry, versions) ?? []);
+const collectGradleOccurrences = (content: string, kotlin: boolean): JavaVersionOccurrence[] => {
+  const occurrences: JavaVersionOccurrence[] = [];
+  const tokens = new RegExp(JAVA_PATTERNS.GRADLE_TOKEN);
+  for (let match = tokens.exec(content); match; match = tokens.exec(content)) {
+    const [text, configuration, opening, , name, value, suffix] = match;
+    if (text === "/*") tokens.lastIndex = commentEnd(content, tokens.lastIndex, kotlin);
+    if (!configuration) continue;
+    if (!JAVA_PATTERNS.GRADLE_CONFIGURATION.test(configuration)) continue;
+    if (!isLiteralVersion(value)) continue;
+    const end = match.index + text.length - 1 - suffix.length;
+    const rest = content.slice(tokens.lastIndex);
+    const closing = opening ? JAVA_PATTERNS.GRADLE_END : JAVA_PATTERNS.GROOVY_END;
+    if (!closing.test(rest)) continue;
+    const start = end - value.length;
+    const development = /^(?:android)?test/i.test(configuration);
+    const section = development ? "devDependencies" : "dependencies";
+    occurrences[occurrences.length] = { name, value, section, start, end };
+  }
+  return occurrences;
 };
 
-const gradleLineOccurrences = (line: string, offset: number): JavaVersionOccurrence[] => {
-  if (JAVA_PATTERNS.GRADLE_COMMENT.test(line)) return [];
-  const configuration = JAVA_PATTERNS.GRADLE_CONFIGURATION.exec(line)?.[1] ?? "";
-  const section = configuration.startsWith("test") ? "devDependencies" : "dependencies";
-  const matches = Array.from(line.matchAll(JAVA_PATTERNS.GRADLE_COORDINATE));
-  return matches.flatMap((match) => {
-    const [, , groupId, artifactId, version] = match;
-    if (!isLiteralVersion(version)) return [];
-    const start = offset + match.index + groupId.length + artifactId.length + 3;
-    const name = `${groupId}:${artifactId}`;
-    return [{ value: version, start, end: start + version.length, name, section }];
-  });
+const commentEnd = (content: string, start: number, kotlin: boolean): number => {
+  const markers = kotlin ? /\/\*|\*\//g : /\*\//g;
+  markers.lastIndex = start;
+  let depth = 1;
+  for (const match of content.matchAll(markers)) {
+    depth += match[0] === "/*" ? 1 : -1;
+    if (depth === 0) return match.index + 2;
+  }
+  return content.length;
 };
-
-const collectGradleOccurrences = (content: string): JavaVersionOccurrence[] =>
-  linesWithOffsets(content).flatMap(({ line, offset }) => gradleLineOccurrences(line, offset));
 
 const isGradleScript = (filename: string): boolean =>
   filename.endsWith(".gradle") || filename.endsWith(".gradle.kts");
-
-export const javaOccurrences = (filePath: string, content: string): JavaVersionOccurrence[] => {
-  const filename = basename(filePath);
-  if (filename.endsWith(".toml")) return collectCatalogOccurrences(content);
-  if (isGradleScript(filename)) return collectGradleOccurrences(content);
-  return collectMavenOccurrences(content);
-};
 
 const groupVersions = (occurrences: JavaVersionOccurrence[]): Map<string, Set<string>> => {
   const groups = new Map<string, Set<string>>();
@@ -326,41 +476,16 @@ const groupVersions = (occurrences: JavaVersionOccurrence[]): Map<string, Set<st
   return groups;
 };
 
-export const parseManifest = (filePath: string, content: string): DependencyManifest => {
-  const occurrences = javaOccurrences(filePath, content);
-  const runtimeNames = new Set(
-    occurrences.filter(({ section }) => section === "dependencies").map(({ name }) => name),
-  );
-  const dependencies: Record<string, string> = {};
-  const devDependencies: Record<string, string> = {};
-  occurrences.forEach(({ name, value }) => {
-    const section = runtimeNames.has(name) ? dependencies : devDependencies;
-    section[name] ??= value;
-  });
-  const versions = Array.from(groupVersions(occurrences)).filter(([, values]) => values.size > 1);
-  const manifest: DependencyManifest = { filePath, dependencies, devDependencies };
-  if (versions.length === 0) return manifest;
-  const dependencyVersions = versions.map(([name, values]) => [name, Array.from(values)]);
-  return { ...manifest, dependencyVersions: Object.fromEntries(dependencyVersions) };
-};
-
-const conflictError = (occurrence: JavaVersionOccurrence, values: Set<string>): Error => {
-  const label = occurrence.property ? `"${occurrence.property}"` : occurrence.name;
-  const targets = Array.from(values).join(", ");
-  return new Error(
-    `Conflicting Java versions for shared version ${label}: ${targets}. Pin the dependencies that share it to one version.`,
-  );
-};
-
 const javaEdits = (
   occurrences: JavaVersionOccurrence[],
   targets: Record<string, string>,
-): JavaVersionSpan[] => {
+  resolved: ResolvedDependencyVersions,
+): JavaVersionOccurrence[] => {
   const changes = new Map<number, { occurrence: JavaVersionOccurrence; values: Set<string> }>();
   occurrences.forEach((occurrence) => {
-    const target = targets[occurrence.name];
-    const isChange = Boolean(target) && target !== occurrence.value;
-    if (!isChange) return;
+    const versions = resolved[occurrence.name];
+    const selected = versions ? versions[occurrence.value] : targets[occurrence.name];
+    const target = selected ?? occurrence.value;
     if (!isLiteralVersion(target)) {
       throw new Error(`Unsupported Java version "${target}" for ${occurrence.name}`);
     }
@@ -371,18 +496,24 @@ const javaEdits = (
   const grouped = Array.from(changes.values());
   const conflict = grouped.find(({ values }) => values.size > 1);
   if (conflict) throw conflictError(conflict.occurrence, conflict.values);
-  return grouped.map(({ occurrence, values }) => ({ ...occurrence, value: [...values][0] }));
+  return grouped.flatMap(({ occurrence, values }) => {
+    const [value] = values;
+    if (value === occurrence.value) return [];
+    return [{ ...occurrence, value }];
+  });
 };
 
-export const rewriteJavaManifest = (
-  filePath: string,
-  content: string,
-  targets: Record<string, string>,
-): string => {
-  const edits = javaEdits(javaOccurrences(filePath, content), targets);
-  const ordered = edits.toSorted((left, right) => right.start - left.start);
-  return ordered.reduce(
-    (updated, { start, end, value }) => `${updated.slice(0, start)}${value}${updated.slice(end)}`,
-    content,
+const isLiteralVersion = (value: string): boolean => {
+  const isLiteral = JAVA_PATTERNS.LITERAL_VERSION.test(value);
+  const hasNumber = JAVA_PATTERNS.HAS_NUMBER.test(value);
+  const isStatic = hasNumber && !JAVA_PATTERNS.DYNAMIC_VERSION.test(value);
+  return isLiteral && isStatic;
+};
+
+const conflictError = (occurrence: JavaVersionOccurrence, values: Set<string>): Error => {
+  const label = occurrence.property ? `"${occurrence.property}"` : occurrence.name;
+  const targets = Array.from(values).join(", ");
+  return new Error(
+    `Conflicting Java versions for shared version ${label}: ${targets}. Pin the dependencies that share it to one version.`,
   );
 };

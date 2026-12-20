@@ -25,7 +25,7 @@ export interface DependencyManifest {
   optionalDependencies?: Record<string, string>;
 }
 
-export type VersionStrategy = "semver" | "exact" | "ruby";
+export type VersionStrategy = "semver" | "exact" | "ruby" | "java";
 
 export interface ProviderCapabilities {
   readonly supportsLatestResolution: boolean;
@@ -259,6 +259,18 @@ export interface JavaVersionOccurrence extends JavaVersionSpan {
   readonly name: string;
   readonly section: JavaSectionTarget;
   readonly property?: string;
+  readonly reference?: number;
+  readonly parent?: boolean;
+}
+
+export interface JavaSource {
+  content: string;
+  occurrences: JavaVersionOccurrence[];
+  blocked: Set<string>;
+  inherited?: Set<string>;
+  projectId?: string;
+  parentId?: string;
+  modules?: string[];
 }
 
 export interface JavaManifestEntry {

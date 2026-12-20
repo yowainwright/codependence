@@ -2,7 +2,7 @@ import type { BUILTIN_MANAGERS, LANGUAGES } from "./providers/constants.js";
 import type { INIT_TYPES } from "./constants.js";
 import configurationSchema from "./config/schema.json" with { type: "json" };
 
-type VersionStrategy = "semver" | "exact" | "ruby";
+type VersionStrategy = "semver" | "exact" | "ruby" | "java";
 
 export type CodeDependenciesItem = string | Record<string, string>;
 export type CodeDependencies = Array<CodeDependenciesItem>;
@@ -12,11 +12,13 @@ export type Mode = "verbose" | "precise";
 export type LockfilePolicy = boolean | string | string[];
 export type InitType = (typeof INIT_TYPES)[number];
 export type InitInput = InitType | string[];
-export type SupportedLanguage = (typeof LANGUAGES)[keyof typeof LANGUAGES];
-export type DependencyManager = keyof typeof BUILTIN_MANAGERS;
+export type ProviderLanguage = (typeof LANGUAGES)[keyof typeof LANGUAGES];
+export type ConfiguredManager = keyof typeof BUILTIN_MANAGERS;
+export type SupportedLanguage = Exclude<ProviderLanguage, "java">;
+export type DependencyManager = Exclude<ConfiguredManager, "gradle" | "maven">;
 
 export type CodependenceTarget = {
-  manager: DependencyManager;
+  manager: ConfiguredManager;
   codependencies?: CodeDependencies;
   files?: Array<string>;
   rootDir?: string;
@@ -53,7 +55,7 @@ export type Options = {
   searchPath?: string;
   yarnConfig?: boolean;
   permissive?: boolean;
-  language?: SupportedLanguage;
+  language?: ProviderLanguage;
   dryRun?: boolean;
   interactive?: boolean;
   watch?: boolean;
@@ -65,7 +67,7 @@ export type Options = {
   level?: Level;
   mode?: Mode;
   targets?: CodependenceTarget[];
-  target?: DependencyManager[];
+  target?: ConfiguredManager[];
   lockfile?: LockfilePolicy;
 };
 
@@ -83,7 +85,7 @@ export type CheckFiles = {
   isTesting?: boolean;
   yarnConfig?: boolean;
   permissive?: boolean;
-  language?: SupportedLanguage;
+  language?: ProviderLanguage;
   dryRun?: boolean;
   interactive?: boolean;
   noCache?: boolean;
@@ -93,7 +95,7 @@ export type CheckFiles = {
   level?: Level;
   mode?: Mode;
   lockfile?: LockfilePolicy;
-  packageManager?: DependencyManager;
+  packageManager?: ConfiguredManager;
   deferFailure?: boolean;
   onDeferredFailure?: () => void;
 };
@@ -130,7 +132,7 @@ export type CodependenceConfig = {
   config?: CodependenceManifestConfig;
   codependencies?: CodeDependencies;
   permissive?: boolean;
-  language?: SupportedLanguage;
+  language?: ProviderLanguage;
   level?: Level;
   mode?: Mode;
   lockfile?: LockfilePolicy;
@@ -181,7 +183,7 @@ export type VersionResolution = {
 
 export type ConstructVersionMapOptions = {
   codependencies: CodeDependencies;
-  language?: SupportedLanguage;
+  language?: ProviderLanguage;
   exec?: ExecFunction;
   debug?: boolean;
   yarnConfig?: boolean;

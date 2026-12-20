@@ -147,7 +147,9 @@ If you commit `Cargo.lock`, run `cargo update -p serde` and review the lockfile 
 
 ### Java
 
-For Maven, use `"manager": "maven"` and name the dependency `groupId:artifactId`. When the POM sets the version through a property, the property is updated.
+Java is opt-in. Use `codependence --language java` or `checkFiles({ language: "java" })` for a single build tool. If your repository uses both Maven and Gradle, configure separate targets. Guided setup skips Java files.
+
+For Maven, name the dependency `groupId:artifactId`. This example pins Guava through a property in the same POM. The default Maven scan includes nested POMs and skips `target/`.
 
 ```json title=".codependencerc"
 {
@@ -167,7 +169,7 @@ codependence --target maven --update
 ```
 
 <CodeDemo label="Maven property update" steps={[
-  { line: 3, label: "Property version", note: "The guava.version property now holds 33.4.0-jre, so every dependency using it moves together." },
+  { line: 3, label: "Property version", note: "Guava now uses 33.4.0-jre. The dependency still references guava.version." },
 ]}>
 
 ```diff title="pom.xml"
@@ -179,7 +181,9 @@ codependence --target maven --update
 
 </CodeDemo>
 
-For Gradle, use `"manager": "gradle"`. It updates `gradle/libs.versions.toml` and literal `"group:artifact:version"` coordinates in build scripts.
+For Gradle, use `"manager": "gradle"`. Codependence reads libraries in `gradle/libs.versions.toml` and literal dependencies such as `implementation("group:artifact:1.0")` in `build.gradle` and `build.gradle.kts`. It leaves `gradle.lockfile` unchanged. [Run Gradle with `--write-locks`](https://docs.gradle.org/current/userguide/dependency_locking.html#generating_and_updating_dependency_locks) for the configurations you use.
+
+If a shared property or `version.ref` would move an excluded dependency or a catalog plugin, the check fails before writing files in that target. Split the shared key or select matching versions for all its consumers.
 
 ## Planned support
 

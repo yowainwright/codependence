@@ -31,7 +31,7 @@ import {
 } from "./terraform/utils";
 import { LANGUAGES } from "./constants";
 import type { OnboardingProvider } from "./types";
-import type { SupportedLanguage } from "../types";
+import type { ProviderLanguage } from "../types";
 import { parseManifest as parseRubyManifest, capabilities as rubyCapabilities } from "./ruby/utils";
 import { parseManifest as parseJavaManifest, capabilities as javaCapabilities } from "./java/utils";
 import {
@@ -110,4 +110,4 @@ export const PROVIDER_DEFINITIONS = {
   [LANGUAGES.KUBERNETES]: kubernetesProvider,
   [LANGUAGES.KUSTOMIZE]: kustomizeProvider,
   [LANGUAGES.TERRAFORM]: terraformProvider,
-} satisfies Record<Exclude<SupportedLanguage, typeof LANGUAGES.NODEJS>, OnboardingProvider>;
+} satisfies Record<Exclude<ProviderLanguage, typeof LANGUAGES.NODEJS>, OnboardingProvider>;

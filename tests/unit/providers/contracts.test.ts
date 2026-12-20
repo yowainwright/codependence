@@ -58,7 +58,9 @@ describe("provider contracts", () => {
     providers().forEach((provider) => {
       assert.strictEqual(typeof provider.capabilities.supportsLatestResolution, "boolean");
       assert.strictEqual(typeof provider.capabilities.supportsPreciseMode, "boolean");
-      assert.ok(["semver", "exact", "ruby"].includes(provider.capabilities.versionStrategy));
+      assert.ok(
+        ["semver", "exact", "ruby", "java"].includes(provider.capabilities.versionStrategy),
+      );
     });
   });
 
@@ -183,6 +185,11 @@ describe("provider contracts", () => {
 
   test("text providers can write their own parsed manifest without changing files", () => {
     const cases = [
+      {
+        provider: new JavaProvider({ packageManager: "gradle" }),
+        file: "build.gradle.kts",
+        content: 'implementation("g:a:1")\ntestImplementation("g:a:2")\n',
+      },
       {
         provider: new DockerProvider(),
         file: "Dockerfile",

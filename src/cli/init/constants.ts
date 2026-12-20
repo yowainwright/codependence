@@ -25,9 +25,6 @@ export const ONBOARDING_RECURSIVE_SOURCE_FILES = [
   "gems.rb",
   "Gemfile.lock",
   "gems.locked",
-  "pom.xml",
-  "build.gradle",
-  "build.gradle.kts",
   "uv.lock",
 ];
 
@@ -36,7 +33,6 @@ const ONBOARDING_RECURSIVE_PATTERNS = ONBOARDING_RECURSIVE_SOURCE_FILES.flatMap(
   `**/${file}`,
 ]);
 export const ONBOARDING_SOURCE_PATTERNS = ONBOARDING_RECURSIVE_PATTERNS.concat([
-  "gradle/libs.versions.toml",
   "Dockerfile",
   "Dockerfile.*",
   "**/Dockerfile",
@@ -67,7 +63,6 @@ export const ONBOARDING_IGNORED_DIRECTORIES = new Set([
   "coverage",
   "dist",
   "node_modules",
-  "target",
 ]);
 export const ONBOARDING_SCAN_IGNORE_PATTERNS = ["**/coverage/**", "**/dist/**"];
 
@@ -117,7 +112,8 @@ export const ONBOARDING_REPOSITORY_CONCURRENCY = 6;
 export const ONBOARDING_USAGE_SEPARATOR = "\u0000";
 
 const onboardingProviders = Object.entries(BUILTIN_MANAGERS).flatMap(([manager, { provider }]) => {
-  if (provider === LANGUAGES.NODEJS) return [];
+  const skip = provider === LANGUAGES.NODEJS || provider === LANGUAGES.JAVA;
+  if (skip) return [];
   const definition = PROVIDER_DEFINITIONS[provider];
   return [[manager, definition]];
 });

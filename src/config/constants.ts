@@ -1,5 +1,5 @@
 import { BUILTIN_MANAGERS, LANGUAGES, MANIFEST_FILES } from "../providers/constants";
-import type { DependencyManager } from "../types";
+import type { ConfiguredManager } from "../types";
 import type { SplitState } from "./types";
 
 export const CONFIG_FILES = [
@@ -28,7 +28,7 @@ export const VALID_LANGUAGES = [
   LANGUAGES.KUSTOMIZE,
   LANGUAGES.TERRAFORM,
 ] as const;
-export const VALID_MANAGERS = Object.keys(BUILTIN_MANAGERS) as DependencyManager[];
+export const VALID_MANAGERS = Object.keys(BUILTIN_MANAGERS) as ConfiguredManager[];
 export const VALID_LEVELS = ["patch", "minor", "major"] as const;
 export const VALID_MODES = ["verbose", "precise"] as const;
 export const VALID_FORMATS = ["json", "markdown", "table"] as const;
@@ -88,7 +88,7 @@ const managerFiles = Object.entries(BUILTIN_MANAGERS).map(([manager, { defaultFi
   defaultFiles,
 ]);
 export const DEFAULT_MANAGER_FILES = Object.fromEntries(managerFiles) as Record<
-  DependencyManager,
+  ConfiguredManager,
   readonly string[]
 >;
 

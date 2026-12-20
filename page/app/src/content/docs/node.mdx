@@ -307,7 +307,7 @@ await checkFiles({
 
 </CodeDemo>
 
-`SupportedLanguage`. Select the manifest type explicitly. This example checks the tag on an Alpine base image in a Dockerfile.
+`ProviderLanguage` accepts the existing `SupportedLanguage` values plus `"java"`. Select Java explicitly to check Maven or Gradle files.
 
 ### `packageManager`
 
@@ -332,7 +332,7 @@ await checkFiles({
 
 </CodeDemo>
 
-`DependencyManager`. Specify the manager for a manifest, for example pnpm for a Node project or uv for a Python project.
+`ConfiguredManager` accepts the existing `DependencyManager` values plus `"maven"` and `"gradle"`. With `language: "java"`, use `files` to select manifests for one manager.
 
 ### `yarnConfig`
 

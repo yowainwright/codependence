@@ -43,6 +43,7 @@ import {
   validatePackageName,
 } from "./utils";
 import { exec } from "../utils/process";
+import { readJavaTarget } from "../providers/java";
 import { rubyLockfilePath } from "../providers/ruby/utils";
 import { getPathInfo, glob } from "../utils/fs";
 import { logger } from "../observability";
@@ -87,8 +88,8 @@ import type {
   VersionDiff,
   Level,
   InteractiveResult,
-  SupportedLanguage,
-  DependencyManager,
+  ProviderLanguage,
+  ConfiguredManager,
   VersionResolution,
 } from "../types";
 
@@ -773,6 +774,7 @@ const prepareFileCheck = (input: CheckFiles): FileCheckContext => {
   const rootDir = resolve(options.rootDir);
   const matchers = resolveMatchers(rootDir, options.files, options.language);
   const files = glob(matchers, { cwd: rootDir, ignore: options.ignore });
+  if (options.language === LANGUAGES.JAVA) validateJavaFiles(files, options.packageManager);
   const manifests = loadManifests(files, rootDir, options);
   const versionResolver = createVersionResolver(manifests, rootDir, options);
   const isPreciseMode = resolveEffectiveMode(options) === "precise";
@@ -791,7 +793,7 @@ const prepareFileCheck = (input: CheckFiles): FileCheckContext => {
 const resolveMatchers = (
   rootDir: string,
   matchers: string[] | undefined,
-  language?: SupportedLanguage,
+  language?: ProviderLanguage,
 ): string[] => {
   const hasMatchers = matchers && Boolean(matchers.length);
   if (hasMatchers) {
@@ -808,13 +810,19 @@ const loadManifests = (
     CheckFiles,
     "language" | "debug" | "yarnConfig" | "isTesting" | "packageManager" | "lockfile"
   >,
-): LoadedManifest[] =>
-  files.map((file) => {
+): LoadedManifest[] => {
+  const java = options.language === LANGUAGES.JAVA;
+  const sources = java ? readJavaTarget(files.map((file) => resolve(rootDir, file))) : undefined;
+  return files.map((file) => {
     const path = resolve(rootDir, file);
     const language =
       options.language || inferLanguageFromFile(file) || resolveTargetLanguage(dirname(path));
     const { provider, packageManager } = createProvider(language, path, options);
-    const manifest = provider.readManifest(path);
+    const javaSource = sources?.get(path);
+    const manifest =
+      provider instanceof JavaProvider
+        ? provider.readManifest(path, javaSource)
+        : provider.readManifest(path);
 
     return {
       file,
@@ -823,10 +831,12 @@ const loadManifests = (
       packageManager,
       provider,
       manifest,
+      javaSource,
     };
   });
+};
 
-const inferLanguageFromFile = (file: string): SupportedLanguage | null => {
+const inferLanguageFromFile = (file: string): ProviderLanguage | null => {
   const manifestName = basename(file);
   const normalizedFile = file.replaceAll("\\", "/");
   const normalizedDir = dirname(normalizedFile).replaceAll("\\", "/");
@@ -845,8 +855,7 @@ const inferLanguageFromFile = (file: string): SupportedLanguage | null => {
   if (DEFAULT_FILE_MATCHERS[LANGUAGES.COMPOSE].includes(normalizedFile)) return LANGUAGES.COMPOSE;
   if (manifestName === MANIFEST_FILES.GO_MOD) return LANGUAGES.GO;
   if (manifestName === MANIFEST_FILES.CARGO_TOML) return LANGUAGES.RUST;
-  const buildLanguage = inferBuildManifestLanguage(normalizedFile);
-  if (buildLanguage) return buildLanguage;
+  if (DEFAULT_FILE_MATCHERS[LANGUAGES.RUBY].includes(manifestName)) return LANGUAGES.RUBY;
   if (manifestName === MANIFEST_FILES.DOCKERFILE) return LANGUAGES.DOCKER;
   if (manifestName === MANIFEST_FILES.HELM_CHART) return LANGUAGES.HELM;
   if (manifestName === MANIFEST_FILES.HELM_VALUES_YAML) return LANGUAGES.HELM;
@@ -863,14 +872,6 @@ const inferLanguageFromFile = (file: string): SupportedLanguage | null => {
   }
   if (PYTHON_MANIFEST_NAMES.has(manifestName)) return LANGUAGES.PYTHON;
 
-  return null;
-};
-
-const inferBuildManifestLanguage = (normalizedFile: string): SupportedLanguage | null => {
-  if (DEFAULT_FILE_MATCHERS[LANGUAGES.RUBY].includes(basename(normalizedFile))) {
-    return LANGUAGES.RUBY;
-  }
-  if (detectJavaPackageManagerForManifest(normalizedFile)) return LANGUAGES.JAVA;
   return null;
 };
 
@@ -995,10 +996,7 @@ const createVersionResolver = (
   };
 };
 
-const resolveTargetLanguage = (
-  rootDir: string,
-  language?: SupportedLanguage,
-): SupportedLanguage => {
+const resolveTargetLanguage = (rootDir: string, language?: ProviderLanguage): ProviderLanguage => {
   if (language) return language;
 
   const detected = detectPrimaryLanguage(rootDir)?.language;
@@ -1009,7 +1007,7 @@ const resolveTargetLanguage = (
   return LANGUAGES.NODEJS;
 };
 
-const isSupportedLanguageName = (language: string | undefined): language is SupportedLanguage => {
+const isSupportedLanguageName = (language: string | undefined): language is ProviderLanguage => {
   if (!language) return false;
 
   const isSupported = SUPPORTED_LANGUAGE_NAMES.has(language);
@@ -1017,7 +1015,7 @@ const isSupportedLanguageName = (language: string | undefined): language is Supp
 };
 
 const createProvider = (
-  language: SupportedLanguage,
+  language: ProviderLanguage,
   filePath: string,
   options: Pick<CheckFiles, "debug" | "yarnConfig" | "isTesting" | "packageManager" | "lockfile">,
 ): ProviderResolution => {
@@ -1046,8 +1044,8 @@ const createProvider = (
     case LANGUAGES.RUBY:
       return { provider: new RubyProvider(filePath, providerOptions), packageManager: "bundler" };
     case LANGUAGES.JAVA: {
-      const packageManager = resolveJavaManager(filePath, options.packageManager);
-      return { provider: new JavaProvider(providerOptions), packageManager };
+      const packageManager = detectJavaPackageManagerForManifest(filePath) ?? "maven";
+      return { provider: new JavaProvider({ ...providerOptions, packageManager }), packageManager };
     }
     default: {
       const Provider = infrastructureProviders()[language];
@@ -1068,7 +1066,7 @@ const toProviderOptions = (
 const resolveNodeManager = (
   filePath: string,
   options: Pick<CheckFiles, "yarnConfig" | "packageManager">,
-): DependencyManager => {
+): ConfiguredManager => {
   if (options.yarnConfig) return NODE_PACKAGE_MANAGERS.YARN;
 
   const requestedManager = options.packageManager;
@@ -1077,7 +1075,7 @@ const resolveNodeManager = (
     return requestedManager;
   }
 
-  return detectNodePackageManager(dirname(filePath)) as DependencyManager;
+  return detectNodePackageManager(dirname(filePath)) as ConfiguredManager;
 };
 
 const resolvePythonManager = (
@@ -1091,10 +1089,18 @@ const resolvePythonManager = (
   return detectPythonPackageManagerForManifest(filePath) as PythonPackageManager;
 };
 
-const resolveJavaManager = (filePath: string, requestedManager?: string): DependencyManager => {
-  const isJavaManager = requestedManager === "maven" || requestedManager === "gradle";
-  if (isJavaManager) return requestedManager;
-  return detectJavaPackageManagerForManifest(filePath) ?? "maven";
+const validateJavaFiles = (files: string[], manager?: string): void => {
+  const managers = new Set<string>();
+  for (const file of files) {
+    const detected = detectJavaPackageManagerForManifest(file);
+    const mismatch = manager && manager !== detected;
+    const invalid = !detected || mismatch;
+    if (invalid) {
+      throw new Error(`Invalid ${manager ?? "java"} manifest: ${file}`);
+    }
+    managers.add(detected);
+  }
+  if (managers.size > 1) throw new Error("Use separate maven and gradle targets for this project.");
 };
 
 const infrastructureProviders = () => ({
@@ -1110,7 +1116,7 @@ const infrastructureProviders = () => ({
 
 const resolveProviderVersion = async (
   provider: DependencyProvider,
-  language: SupportedLanguage,
+  language: ProviderLanguage,
   manifests: LoadedManifest[],
   packageName: string,
 ): Promise<string | VersionResolution> => {
@@ -1119,13 +1125,20 @@ const resolveProviderVersion = async (
   const currentVersions = Object.keys(currentRefs);
   const hasActionRefs = language === LANGUAGES.GITHUB_ACTIONS && currentVersions.length > 0;
   const hasDockerVariants = language === LANGUAGES.DOCKER && currentVersions.length > 1;
-  const resolvePerVersion = hasActionRefs || hasDockerVariants;
+  const hasJavaVersions = language === LANGUAGES.JAVA && currentVersions.length > 0;
+  const resolvePerVersion = hasActionRefs || hasDockerVariants || hasJavaVersions;
   if (!resolvePerVersion) {
     const currentRef = currentRefs[currentVersions[0]];
     return provider.getLatestVersion(packageName, currentRef);
   }
 
   const resolvedVersions = await resolveProviderVersions(provider, packageName, currentRefs);
+  if (hasJavaVersions) {
+    const available = Object.values(resolvedVersions).find(Boolean);
+    if (!available) return "";
+    for (const current of currentVersions) resolvedVersions[current] ||= current;
+    return { version: available, resolvedVersions };
+  }
   const version = resolvedVersions[currentVersions[0]];
   return { version, resolvedVersions };
 };
@@ -1166,8 +1179,8 @@ const rubyVersionOwners = (
 
 const resolutionCachePrefix = (
   manifests: LoadedManifest[],
-  language: SupportedLanguage,
-  packageManager: DependencyManager,
+  language: ProviderLanguage,
+  packageManager: ConfiguredManager,
 ): string => {
   const sourceContext =
     language === LANGUAGES.RUBY
@@ -1313,13 +1326,17 @@ const resolveEffectiveMode = ({
 };
 
 const normalizeCheckFiles = (options: CheckFiles): NormalizedCheckFiles => {
+  const ignore =
+    options.language === LANGUAGES.JAVA
+      ? [...DEFAULT_IGNORE_PATTERNS, "**/target/**"]
+      : DEFAULT_IGNORE_PATTERNS.slice();
   const definedOptions = Object.fromEntries(
     Object.entries(options).filter(([, value]) => value !== undefined),
   );
   return Object.assign(
     {
       rootDir: "./",
-      ignore: DEFAULT_IGNORE_PATTERNS.slice(),
+      ignore,
       update: false,
       debug: false,
       silent: false,
@@ -1352,6 +1369,16 @@ const resolveFileCheckVersions = async (context: FileCheckContext): Promise<File
     .filter(Boolean);
   if (isPreciseMode)
     versionMap = await resolvePreciseModeDeps(manifests, versionMap, resolutionOptions);
+  if (options.language === LANGUAGES.JAVA) {
+    for (const [name, target] of Object.entries(versionMap)) {
+      if (versionResolver.resolvedDependencyVersions[name]) continue;
+      const versions = manifests.flatMap(({ manifest }) => manifestVersionsFor(manifest, name));
+      versionResolver.resolvedDependencyVersions[name] = dependencyVersionResolutions(
+        versions,
+        target,
+      );
+    }
+  }
   const resolvedManifests = withResolvedDependencyVersions(
     manifests,
     versionResolver.resolvedDependencyVersions,
@@ -1432,7 +1459,7 @@ const fileVersionOptions = ({
   options,
   versionResolver,
 }: FileCheckContext): PreciseModeOptions => ({
-  language: versionResolver.provider.language as SupportedLanguage,
+  language: versionResolver.provider.language as ProviderLanguage,
   debug: options.debug,
   yarnConfig: options.yarnConfig,
   isTesting: options.isTesting,
@@ -1534,6 +1561,7 @@ const applyFileCheck = async (
 const checkLoadedManifests = async (config: CheckLoadedManifestsOptions): Promise<boolean> => {
   const options = { ...matchedFileOptions(config), onBeforeOutput: config.onBeforeOutput };
   const packagesNeedingUpdate: string[] = [];
+  const javaWrites: Array<() => void> = [];
   for (const manifest of config.manifests) {
     const manifestOptions = {
       ...options,
@@ -1541,14 +1569,25 @@ const checkLoadedManifests = async (config: CheckLoadedManifestsOptions): Promis
     };
     const versionMap = aliasVersionMapForManifest(config.versionMap, manifest);
     const codependencies = aliasCodependenciesForManifest(config.codependencies, manifest);
-    const needsUpdate = await checkManifestDependenciesForVersion(
+    const updates = checkManifestDependenciesForVersion(
       versionMap,
       manifest,
       manifestOptions,
       codependencies,
     );
-    if (needsUpdate) packagesNeedingUpdate[packagesNeedingUpdate.length] = manifest.file;
+    if (!updates) continue;
+    packagesNeedingUpdate[packagesNeedingUpdate.length] = manifest.file;
+    const { provider, javaSource } = manifest;
+    const java = provider instanceof JavaProvider && javaSource;
+    if (java) {
+      const changes = updates.depList.concat(updates.devDepList);
+      javaWrites[javaWrites.length] = provider.prepareUpdate(manifest.path, changes, javaSource);
+    } else if (options.isUpdating) {
+      await applyManifestUpdates(manifest, updates, options.isDebugging, options.isTesting);
+    }
   }
+  const writeJava = options.isUpdating && !options.isTesting;
+  if (writeJava) javaWrites.forEach((write) => write());
   return reportManifestCheck(packagesNeedingUpdate, config);
 };
 
@@ -1620,15 +1659,15 @@ const getPackageNormalizer = (provider: DependencyProvider): PackageNormalizer |
 const createNormalizedNameSet = (names: string[], normalize: PackageNormalizer): Set<string> =>
   new Set(names.map((name) => normalize(name)));
 
-const checkManifestDependenciesForVersion = async (
+const checkManifestDependenciesForVersion = (
   versionMap: Record<string, string>,
   loadedManifest: LoadedManifest,
   options: CheckDependenciesForVersionOptions,
   codependencies?: Array<string>,
-): Promise<boolean> => {
-  const { isUpdating, isDebugging, isSilent, isTesting } = options;
+): DepsToUpdate | undefined => {
+  const { isDebugging, isSilent } = options;
 
-  if (!hasDependencySections(loadedManifest.manifest)) return false;
+  if (!hasDependencySections(loadedManifest.manifest)) return undefined;
 
   const depsToUpdate = buildUpdateLists(
     versionMap,
@@ -1641,23 +1680,14 @@ const checkManifestDependenciesForVersion = async (
     logger.debug("checkManifestDependenciesForVersion debug info", depsToUpdate);
   }
 
-  if (!hasDependencyIssues(depsToUpdate)) return false;
+  if (!hasDependencyIssues(depsToUpdate)) return undefined;
 
   if (!isSilent) {
     options.onBeforeOutput?.();
     logDependencyIssues(depsToUpdate);
   }
 
-  if (isUpdating) {
-    await applyManifestUpdates(
-      loadedManifest,
-      depsToUpdate,
-      isDebugging || false,
-      isTesting || false,
-    );
-  }
-
-  return true;
+  return depsToUpdate;
 };
 
 const hasDependencySections = (manifest: DependencySections): boolean => {

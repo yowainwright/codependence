@@ -958,7 +958,7 @@ outdated: "true"
 
 #### `targets`
 
-> Type: **`Array<DependencyManager>`**
+> Type: **`Array<ConfiguredManager>`**
 > Default: `undefined`
 
 Limits the action to configured manager targets. Versioned targets need an exact tool version unless a Node package-manager version can be inferred from `package.json`. All configured managers are accepted, including `pip`, `pipenv`, `poetry`, and `conda`. Pip and Conda have no standard lockfile in Codependence; set `lockfile: false` for those targets or configure a custom lockfile.
@@ -1344,9 +1344,12 @@ Generated workflows set `ruby-working-directory` to the Gemfile directory withou
 overriding the dependency policy. Bundler targets in different directories require
 separate generated workflows.
 
-Java targets need no JDK, Maven, or Gradle. Codependence reads versions from Maven
-Central's `maven-metadata.xml` and edits only version text, preserving formatting,
-comments, and line endings. Name dependencies as `groupId:artifactId`.
+Java is opt-in. Use `codependence --language java` or `checkFiles({ language: "java" })`
+when the selected files use a single build tool. For repositories with both Maven
+and Gradle, configure separate targets. Guided setup skips Java files.
+
+Codependence looks up `groupId:artifactId` on Maven Central without running a JDK,
+Maven, or Gradle. An explicit version pin skips the lookup.
 
 ```json
 {
@@ -1357,13 +1360,15 @@ comments, and line endings. Name dependencies as `groupId:artifactId`.
 }
 ```
 
-- `maven` reads `pom.xml` files: parent, dependencies, dependency management, plugins,
-  plugin dependencies, and extensions. A `${property}` version updates the property
-  defined in the same POM. Test and provided scopes, plugins, and extensions report
-  as dev dependencies. `target/` directories are ignored.
-- `gradle` reads `gradle/libs.versions.toml` libraries, including `version.ref`
-  entries, and literal `"group:artifact:version"` coordinates in `build.gradle` and
-  `build.gradle.kts`. `test*` configurations report as dev dependencies.
+- `maven` scans root and nested `pom.xml` files, skipping `target/` by default.
+  It reads external parents, dependencies, dependency management, plugins, plugin
+  dependencies, and extensions. Test and provided scopes, plugins, and extensions
+  count as dev dependencies. A version can reference a property in the same POM.
+- `gradle` reads libraries in `gradle/libs.versions.toml`, including `version.ref`,
+  and literal coordinates in common dependency declarations such as
+  `implementation("group:artifact:1.0")` in `build.gradle` and `build.gradle.kts`.
+  Test configurations count as dev dependencies. To refresh `gradle.lockfile`,
+  run the [Gradle tasks that resolve your dependencies with `--write-locks`](https://docs.gradle.org/current/userguide/dependency_locking.html#generating_and_updating_dependency_locks).
 - Latest versions stay in the current version's qualifier family, so `32.1.3-jre`
   moves to the newest `-jre` release, never `-android`. Pre-releases such as
   `-M1`, `-RC1`, `-beta`, and `-SNAPSHOT` are skipped unless the current version is
@@ -1371,13 +1376,10 @@ comments, and line endings. Name dependencies as `groupId:artifactId`.
 - Missing versions (BOM or parent managed), ranges, dynamic versions (`1.+`),
   interpolated values, and properties defined outside the file are left unchanged.
   Artifacts not on Maven Central, such as internal artifacts, are skipped.
-- Dependencies sharing one `${property}` or `version.ref` move together, including
-  entries Codependence does not read, such as a catalog plugin using the same key.
-  Conflicting targets for a shared version fail before any file changes; pin them to
-  one version.
-
-Use `--language java` for a one-off check. Custom `<repositories>`, Gradle plugin
-portal plugins, and parent-POM properties are not consulted yet.
+- A shared Maven property or Gradle version key can change only when all its
+  consumers agree. An excluded dependency, inherited reference, or catalog plugin
+  using that key can block the edit. Dry runs and updates validate all proposed
+  edits in each target before writing any file in that target.
 
 Python requirements updates preserve comments, markers, hashes, and include directives. Unversioned and URL-based requirements are left unchanged. After updating manifests, regenerate ecosystem lockfiles with their native package managers.
 
