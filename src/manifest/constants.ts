@@ -6,7 +6,7 @@ import {
   PYTHON_MANIFEST_FILES,
 } from "../providers/constants";
 import type { BuiltinManagerDefinition } from "../providers/constants";
-import type { DependencyManager, SupportedLanguage } from "../types";
+import type { ConfiguredManager, ProviderLanguage } from "../types";
 
 export const SCOPED_PACKAGE_PATTERN = /^(?:@([^/]+?)[/])?([^/]+?)$/;
 export const PACKAGE_NAME_EXCLUSIONS = ["node_modules", "favicon.ico"];
@@ -26,13 +26,14 @@ export const DEP_SECTIONS = [
   "peerDependencies",
   "optionalDependencies",
 ] as const;
-export const DEFAULT_FILE_MATCHERS: Record<SupportedLanguage, string[]> = {
+export const DEFAULT_FILE_MATCHERS: Record<ProviderLanguage, string[]> = {
   [LANGUAGES.COMPOSE]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.COMPOSE].slice(),
   [LANGUAGES.NODEJS]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.NODEJS].slice(),
   [LANGUAGES.GO]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.GO].slice(),
   [LANGUAGES.PYTHON]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.PYTHON].slice(),
   [LANGUAGES.RUST]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.RUST].slice(),
   [LANGUAGES.RUBY]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.RUBY].slice(),
+  [LANGUAGES.JAVA]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.JAVA].slice(),
   [LANGUAGES.CIRCLECI]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.CIRCLECI].slice(),
   [LANGUAGES.DOCKER]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.DOCKER].slice(),
   [LANGUAGES.GITHUB_ACTIONS]: DEFAULT_LANGUAGE_MANIFESTS[LANGUAGES.GITHUB_ACTIONS].slice(),
@@ -58,7 +59,7 @@ export const NODE_MANAGER_NAMES = new Set<string>(Object.values(NODE_PACKAGE_MAN
 const managerLockfiles = Object.entries<BuiltinManagerDefinition>(BUILTIN_MANAGERS)
   .filter(([, { lockfiles }]) => lockfiles !== undefined)
   .map(([manager, { lockfiles }]) => [manager, lockfiles]);
-export const STANDARD_LOCKFILES: Partial<Record<DependencyManager, readonly string[]>> =
+export const STANDARD_LOCKFILES: Partial<Record<ConfiguredManager, readonly string[]>> =
   Object.fromEntries(managerLockfiles);
 export const escapeRegex = (value: string): string => value.replace(REGEX_SPECIAL_CHARS, "\\$&");
 

@@ -12,6 +12,7 @@ import {
   PythonProvider,
   RustProvider,
   RubyProvider,
+  JavaProvider,
   CircleCIProvider,
   HelmProvider,
   KubernetesProvider,
@@ -33,6 +34,7 @@ const providers = (): DependencyProvider[] => [
   new PythonProvider("requirements.txt", "pip", { isTesting: true }),
   new RustProvider({ isTesting: true }),
   new RubyProvider("Gemfile", { isTesting: true }),
+  new JavaProvider({ isTesting: true }),
   new DockerProvider(),
   new ComposeProvider(),
   new GitHubActionsProvider(),
@@ -56,7 +58,9 @@ describe("provider contracts", () => {
     providers().forEach((provider) => {
       assert.strictEqual(typeof provider.capabilities.supportsLatestResolution, "boolean");
       assert.strictEqual(typeof provider.capabilities.supportsPreciseMode, "boolean");
-      assert.ok(["semver", "exact", "ruby"].includes(provider.capabilities.versionStrategy));
+      assert.ok(
+        ["semver", "exact", "ruby", "java"].includes(provider.capabilities.versionStrategy),
+      );
     });
   });
 
@@ -89,6 +93,10 @@ describe("provider contracts", () => {
       go: ["go.mod", "module example.com/api\nrequire example.com/lib v1.2.3\n"],
       rust: ["Cargo.toml", '[dependencies]\nserde = "1.0.210"\n'],
       ruby: ["Gemfile", 'source "https://rubygems.org"\ngem "rack", "3.0.0"\n'],
+      java: [
+        "pom.xml",
+        "<project><dependencies><dependency><groupId>com.google.guava</groupId><artifactId>guava</artifactId><version>32.1.3-jre</version></dependency></dependencies></project>\n",
+      ],
       docker: ["Dockerfile", "FROM node:24-slim\n"],
       compose: ["compose.yaml", "services:\n  web:\n    image: nginx:1.27\n"],
       "github-actions": ["ci.yml", "steps:\n  - uses: actions/checkout@v5\n"],
@@ -177,6 +185,11 @@ describe("provider contracts", () => {
 
   test("text providers can write their own parsed manifest without changing files", () => {
     const cases = [
+      {
+        provider: new JavaProvider({ packageManager: "gradle" }),
+        file: "build.gradle.kts",
+        content: 'implementation("g:a:1")\ntestImplementation("g:a:2")\n',
+      },
       {
         provider: new DockerProvider(),
         file: "Dockerfile",

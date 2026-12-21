@@ -25,7 +25,7 @@ export interface DependencyManifest {
   optionalDependencies?: Record<string, string>;
 }
 
-export type VersionStrategy = "semver" | "exact" | "ruby";
+export type VersionStrategy = "semver" | "exact" | "ruby" | "java";
 
 export interface ProviderCapabilities {
   readonly supportsLatestResolution: boolean;
@@ -246,3 +246,43 @@ export type PythonManifestType = (typeof PYTHON_MANIFEST_TYPES)[keyof typeof PYT
 
 export type PythonPackageManager =
   (typeof PYTHON_PACKAGE_MANAGERS)[keyof typeof PYTHON_PACKAGE_MANAGERS];
+
+export type JavaSectionTarget = "dependencies" | "devDependencies";
+
+export interface JavaVersionSpan {
+  readonly value: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface JavaVersionOccurrence extends JavaVersionSpan {
+  readonly name: string;
+  readonly section: JavaSectionTarget;
+  readonly property?: string;
+  readonly reference?: number;
+  readonly parent?: boolean;
+}
+
+export interface JavaSource {
+  content: string;
+  occurrences: JavaVersionOccurrence[];
+  blocked: Set<string>;
+  inherited?: Set<string>;
+  projectId?: string;
+  parentId?: string;
+  modules?: string[];
+}
+
+export interface JavaManifestEntry {
+  readonly section: string;
+  readonly key: string;
+  readonly value: string;
+  readonly valueOffset: number;
+}
+
+export type JavaFetch = (url: string) => Promise<Response>;
+
+export interface JavaProviderOptions extends ProviderOptions {
+  readonly fetch?: JavaFetch;
+  readonly repositoryUrl?: string;
+}

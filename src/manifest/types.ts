@@ -1,14 +1,15 @@
 import type {
   CheckFiles,
   ConstructVersionMapOptions,
-  DependencyManager,
+  ConfiguredManager,
   Level,
-  SupportedLanguage,
+  ProviderLanguage,
   VersionResolution,
   VersionDiff,
 } from "../types";
 import type {
   DependencyManifest,
+  JavaSource,
   DependencyProvider,
   ResolvedDependencyVersions,
   VersionStrategy,
@@ -38,10 +39,11 @@ export type DependencySection = (typeof DEP_SECTIONS)[number];
 export interface LoadedManifest {
   file: string;
   path: string;
-  language: SupportedLanguage;
-  packageManager: DependencyManager;
+  language: ProviderLanguage;
+  packageManager: ConfiguredManager;
   provider: DependencyProvider;
   manifest: DependencyManifest;
+  javaSource?: JavaSource;
 }
 
 export interface DependencySections {
@@ -75,7 +77,7 @@ export type PackageNormalizer = (packageName: string) => string;
 
 export interface ProviderResolution {
   provider: DependencyProvider;
-  packageManager: DependencyManager;
+  packageManager: ConfiguredManager;
 }
 
 export interface VersionResolver {
@@ -118,7 +120,7 @@ export interface CheckLoadedManifestsOptions {
 }
 
 export interface PreciseModeOptions {
-  language: SupportedLanguage;
+  language: ProviderLanguage;
   debug: boolean;
   yarnConfig: boolean;
   isTesting: boolean;

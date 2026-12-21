@@ -816,7 +816,11 @@ const selectManagers = (
   targets: CodependenceTarget[],
   requested: DependencyManager[] = [],
 ): DependencyManager[] => {
-  const configured = Array.from(new Set(targets.map(({ manager }) => manager)));
+  const names = targets.map(({ manager }) => manager);
+  const supported = names.filter((name) => name !== "gradle" && name !== "maven");
+  const onlyJava = names.length > 0 && supported.length === 0;
+  if (onlyJava) throw new Error("Java targets require manual workflow setup.");
+  const configured = Array.from(new Set(supported));
   const configuredSet = new Set(configured);
   const requestedSet = new Set(requested);
   const selected =
@@ -873,13 +877,13 @@ const resolveVersions = (
 const targetRoots = (
   rootDir: string,
   targets: CodependenceTarget[],
-): Map<DependencyManager, string> =>
+): Map<CodependenceTarget["manager"], string> =>
   new Map(targets.map((target) => [target.manager, resolve(rootDir, target.rootDir || ".")]));
 
 const resolveVersion = (
   rootDir: string,
   manager: DependencyManager,
-  roots: Map<DependencyManager, string>,
+  roots: Map<CodependenceTarget["manager"], string>,
   overrides: Map<string, string>,
 ): string => {
   const targetDir = roots.get(manager) || rootDir;

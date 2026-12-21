@@ -112,7 +112,8 @@ export const ONBOARDING_REPOSITORY_CONCURRENCY = 6;
 export const ONBOARDING_USAGE_SEPARATOR = "\u0000";
 
 const onboardingProviders = Object.entries(BUILTIN_MANAGERS).flatMap(([manager, { provider }]) => {
-  if (provider === LANGUAGES.NODEJS) return [];
+  const skip = provider === LANGUAGES.NODEJS || provider === LANGUAGES.JAVA;
+  if (skip) return [];
   const definition = PROVIDER_DEFINITIONS[provider];
   return [[manager, definition]];
 });

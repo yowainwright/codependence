@@ -255,10 +255,19 @@ test_installed_package_exports() {
   pass "packed package exposes API and schema without installing agent configuration"
 }
 
+test_installed_java() {
+  baseline="$WORK_DIR/baseline"
+  npm --cache "$NPM_CACHE_DIR" install --prefix "$baseline" --ignore-scripts \
+    --no-audit --no-fund codependence@1.2.0
+  JAVA_PACKED_DIR="$PROJECT_DIR" JAVA_BASELINE_DIR="$baseline" \
+    node --test --import "$ROOT_DIR/tests/e2e/scripts/registry.mjs" "$ROOT_DIR/tests/e2e/scripts/java.mjs"
+}
+
 main() {
   pack_package
   install_package
   test_installed_package_exports
+  test_installed_java
   test_installed_cli_updates_providers
   test_installed_legacy_compatibility
   test_installed_bunx_smoke

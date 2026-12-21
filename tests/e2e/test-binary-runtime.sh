@@ -98,7 +98,24 @@ main() {
   test_package_manager_subprocess
   test_concurrent_subprocesses
   test_go_subprocess
+  test_maven_update
   test_interactive_prompts
+}
+
+test_maven_update() {
+  make_tmp_dir
+  printf '%s\n' '{"language":"java","codependencies":[{"g:a":"1.0.1"}]}' >"$WORK_DIR/.codependencerc"
+  cat >"$WORK_DIR/pom.xml" <<'XML'
+<project>
+  <properties><lib.version>1.0.0</lib.version></properties>
+  <dependencies>
+    <dependency><groupId>g</groupId><artifactId>a</artifactId><version>${lib.version}</version></dependency>
+  </dependencies>
+</project>
+XML
+  run_update "$WORK_DIR"
+  assert_file_contains "$WORK_DIR/pom.xml" '<lib.version>1.0.1</lib.version>' "binary Maven property update"
+  assert_file_unchanged_after_update "$WORK_DIR" "$WORK_DIR/pom.xml" "binary Maven update is idempotent"
 }
 
 main

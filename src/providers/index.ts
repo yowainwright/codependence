@@ -31,8 +31,9 @@ import {
 } from "./terraform/utils";
 import { LANGUAGES } from "./constants";
 import type { OnboardingProvider } from "./types";
-import type { SupportedLanguage } from "../types";
+import type { ProviderLanguage } from "../types";
 import { parseManifest as parseRubyManifest, capabilities as rubyCapabilities } from "./ruby/utils";
+import { parseManifest as parseJavaManifest, capabilities as javaCapabilities } from "./java/utils";
 import {
   parseManifest as parseComposeManifest,
   capabilities as composeCapabilities,
@@ -44,6 +45,7 @@ export { GoProvider } from "./go";
 export { PythonProvider } from "./python";
 export { RustProvider } from "./rust";
 export { RubyProvider } from "./ruby";
+export { JavaProvider } from "./java";
 export { CircleCIProvider } from "./circleci";
 export { DockerProvider } from "./docker";
 export { GitHubActionsProvider } from "./github-actions";
@@ -63,6 +65,7 @@ const goProvider = { parseManifest: parseGoManifest, capabilities: goCapabilitie
 
 const rustProvider = { parseManifest: parseRustManifest, capabilities: rustCapabilities };
 const rubyProvider = { parseManifest: parseRubyManifest, capabilities: rubyCapabilities };
+const javaProvider = { parseManifest: parseJavaManifest, capabilities: javaCapabilities };
 
 const dockerProvider = { parseManifest: parseDockerManifest, capabilities: dockerCapabilities };
 
@@ -99,6 +102,7 @@ export const PROVIDER_DEFINITIONS = {
   [LANGUAGES.GO]: goProvider,
   [LANGUAGES.RUST]: rustProvider,
   [LANGUAGES.RUBY]: rubyProvider,
+  [LANGUAGES.JAVA]: javaProvider,
   [LANGUAGES.DOCKER]: dockerProvider,
   [LANGUAGES.GITHUB_ACTIONS]: githubActionsProvider,
   [LANGUAGES.HELM]: helmProvider,
@@ -106,4 +110,4 @@ export const PROVIDER_DEFINITIONS = {
   [LANGUAGES.KUBERNETES]: kubernetesProvider,
   [LANGUAGES.KUSTOMIZE]: kustomizeProvider,
   [LANGUAGES.TERRAFORM]: terraformProvider,
-} satisfies Record<Exclude<SupportedLanguage, typeof LANGUAGES.NODEJS>, OnboardingProvider>;
+} satisfies Record<Exclude<ProviderLanguage, typeof LANGUAGES.NODEJS>, OnboardingProvider>;

@@ -83,6 +83,21 @@ export const isPoetryPyproject = (filePath: string): boolean => {
   }
 };
 
+export const detectJavaPackageManagerForManifest = (
+  manifestPath: string,
+): "gradle" | "maven" | undefined => {
+  const normalizedPath = manifestPath.replaceAll("\\", "/");
+  const filename = basename(normalizedPath);
+  if (filename === MANIFEST_FILES.POM_XML) return "maven";
+  const isBuildScript =
+    filename === MANIFEST_FILES.BUILD_GRADLE || filename === MANIFEST_FILES.BUILD_GRADLE_KTS;
+  const isCatalog =
+    normalizedPath === MANIFEST_FILES.GRADLE_VERSION_CATALOG ||
+    normalizedPath.endsWith(`/${MANIFEST_FILES.GRADLE_VERSION_CATALOG}`);
+  const isGradleManifest = isBuildScript || isCatalog;
+  return isGradleManifest ? "gradle" : undefined;
+};
+
 export const detectPrimaryLanguage = (rootDir: string): LanguageDetectionResult | null => {
   const detections = detectLanguage(rootDir);
   return detections[0] ?? null;

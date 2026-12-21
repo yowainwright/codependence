@@ -14,8 +14,11 @@ Use the **Manager** value for `manager` in `.codependencerc`. Node.js support is
 | Go | `go` | `go.mod` |
 | Rust (Cargo) | `rust` | `Cargo.toml` |
 | Ruby (Bundler) | `bundler` | `Gemfile`, `gems.rb` |
+| Java | `maven`, `gradle` | `pom.xml`, `gradle/libs.versions.toml`, `build.gradle`, `build.gradle.kts` |
 
 Bundler requires Ruby 3.3+ and Bundler on `PATH`. Updates regenerate `Gemfile.lock` or `gems.locked` unless `lockfile: false` is configured.
+
+Java needs no JDK, Maven, or Gradle. Versions come from Maven Central, and dependency names use `groupId:artifactId`.
 
 ## Other supported files
 
@@ -141,6 +144,48 @@ codependence --target rust --update
 </CodeDemo>
 
 If you commit `Cargo.lock`, run `cargo update -p serde` and review the lockfile with the manifest.
+
+### Java
+
+Java is opt-in. Use `codependence --language java` or `checkFiles({ language: "java" })` for a single build tool. If your repository uses both Maven and Gradle, configure separate targets. Guided setup skips Java files.
+
+For Maven, name the dependency `groupId:artifactId`. This example pins Guava through a property in the same POM. The default Maven scan includes nested POMs and skips `target/`.
+
+```json title=".codependencerc"
+{
+  "config": {
+    "app": {
+      "path": "pom.xml",
+      "manager": "maven",
+      "codependencies": [{ "com.google.guava:guava": "33.4.0-jre" }]
+    }
+  }
+}
+```
+
+```sh
+codependence --target maven --update --dryRun
+codependence --target maven --update
+```
+
+<CodeDemo label="Maven property update" steps={[
+  { line: 3, label: "Property version", note: "Guava now uses 33.4.0-jre. The dependency still references guava.version." },
+]}>
+
+```diff title="pom.xml"
+ <properties>
+-  <guava.version>32.1.3-jre</guava.version>
++  <guava.version>33.4.0-jre</guava.version>
+ </properties>
+```
+
+</CodeDemo>
+
+If a Maven profile overrides a version property used by a top-level dependency, both dry runs and updates reject edits to that property. Codependence does not evaluate profile activation.
+
+For Gradle, use `"manager": "gradle"`. Codependence reads libraries in `gradle/libs.versions.toml` and literal dependencies such as `implementation("group:artifact:1.0")` in `build.gradle` and `build.gradle.kts`. It leaves `gradle.lockfile` unchanged. [Run Gradle with `--write-locks`](https://docs.gradle.org/current/userguide/dependency_locking.html#generating_and_updating_dependency_locks) for the configurations you use.
+
+If a shared property or `version.ref` would move an excluded dependency or a catalog plugin, the check fails before writing files in that target. Split the shared key or select matching versions for all its consumers.
 
 ## Planned support
 

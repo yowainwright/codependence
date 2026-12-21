@@ -1,8 +1,8 @@
-import type { SupportedLanguage } from "../../types";
+import type { ProviderLanguage } from "../../types";
 
 export interface ErrorContext {
   packageName: string;
-  language?: SupportedLanguage;
+  language?: ProviderLanguage;
   error: Error | string;
   isNetworkError?: boolean;
   isValidationError?: boolean;

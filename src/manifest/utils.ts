@@ -1,3 +1,4 @@
+import { JAVA_PATTERNS } from "../providers/java/constants";
 import type { DependencyManifest, VersionStrategy } from "../providers/types";
 import type { Level, VersionDiff, VersionDiffContext, VersionResolution } from "../types";
 import { logger } from "../observability";
@@ -153,6 +154,13 @@ export const isWithinLevel = (
   if (level === "major") return true;
   if (versionStrategy === "ruby") return rubyWithinLevel(current, latest, level);
 
+  if (versionStrategy === "java") {
+    const from = JAVA_PATTERNS.RELEASE_PREFIX.exec(current)?.[0];
+    const to = JAVA_PATTERNS.RELEASE_PREFIX.exec(latest)?.[0];
+    const numeric = from && to;
+    if (!numeric) return false;
+    return isWithinLevel(from, to, level);
+  }
   const [currentMajor, currentMinor] = parseSemver(current);
   const [latestMajor, latestMinor] = parseSemver(latest);
   const sameMajor = currentMajor === latestMajor;
