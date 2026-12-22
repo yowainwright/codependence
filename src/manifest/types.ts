@@ -1,7 +1,9 @@
 import type {
-  CheckFiles,
-  ConstructVersionMapOptions,
+  ProviderCheckFiles as CheckFiles,
+  ConstructVersionMapOptions as VersionMapOptions,
+  CheckDependenciesForVersionOptions,
   ConfiguredManager,
+  InteractiveResult,
   Level,
   ProviderLanguage,
   VersionResolution,
@@ -15,6 +17,14 @@ import type {
   VersionStrategy,
 } from "../providers/types";
 import type { DEP_SECTIONS } from "./constants";
+
+export type ConstructVersionMapOptions = Omit<VersionMapOptions, "language"> & {
+  language?: ProviderLanguage;
+};
+
+export type ManifestCheckOptions = Omit<CheckDependenciesForVersionOptions, "versionStrategy"> & {
+  versionStrategy?: VersionStrategy;
+};
 
 export interface ValidationResult {
   validForNewPackages: boolean;
@@ -164,6 +174,10 @@ export interface FileCheckContext {
 export interface FileCheckVersions {
   versionMap: Record<string, string>;
   depNames: string[];
+}
+
+export interface FileCheckSelection extends InteractiveResult {
+  selectedVersions?: ReadonlySet<string>;
 }
 
 export interface FileCheckPreview {

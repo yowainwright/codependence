@@ -101,17 +101,17 @@ import {
 } from "../constants";
 import type {
   ActionConfigs,
-  Options,
+  ConfiguredOptions as Options,
   PackageJSON,
   CodependenceConfig,
   DependencyInfo,
-  CheckFiles,
+  ProviderCheckFiles as CheckFiles,
   InitInput,
   InitType,
   DependencyManager,
   ProgressHandler,
   TargetRunResult,
-  CodependenceTarget,
+  ConfiguredTarget as CodependenceTarget,
 } from "../types";
 import type { BinaryArgv } from "./types";
 

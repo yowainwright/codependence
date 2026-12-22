@@ -212,21 +212,39 @@ const mavenSource = (content: string): JavaSource => {
   const profileNames = scopes.flatMap(({ names }) => names);
   const blocked = new Set(profileNames.filter((name) => referenced.has(name)));
   const occurrences = root.concat(scopes.flatMap(({ dependencies }) => dependencies));
+  const links = mavenLinks(project, profiles);
+  const refs = mavenReferences(content, occurrences, properties, blocked);
+  return { content, occurrences, blocked, ...refs, ...links };
+};
+
+const mavenReferences = (
+  content: string,
+  occurrences: JavaVersionOccurrence[],
+  properties: MavenProperties,
+  blocked: Set<string>,
+) => {
   const consumed = new Set(occurrences.map(({ reference }) => reference));
   const source = content.replace(JAVA_PATTERNS.XML_COMMENT, blank);
+  const references = new Set<string>();
   const inherited = new Set<string>();
   for (const ref of source.matchAll(/\$\{([\w.-]+)\}/g)) {
+    references.add(ref[1]);
     if (consumed.has(ref.index)) continue;
     blocked.add(ref[1]);
     if (!properties.has(ref[1])) inherited.add(ref[1]);
   }
+  return { references, inherited };
+};
+
+const mavenLinks = (project: XmlElement, profiles: XmlElement[]) => {
   const parent = xmlChild(project, "parent");
   const projectId = identity(project, parent);
-  const parentId = identity(parent);
+  const parentPath = parent && (xmlChild(parent, "relativePath")?.value ?? "../pom.xml");
+  const parentId = parentPath ? identity(parent) : undefined;
   const modules = [project, ...profiles]
     .flatMap((scope) => xmlChildren(scope, "modules/module"))
     .map(({ value }) => value);
-  return { content, occurrences, blocked, inherited, parentId, projectId, modules };
+  return { parentId, parentPath, projectId, modules };
 };
 
 const blank = (text: string): string => text.replace(/[^\n]/g, " ");
@@ -353,12 +371,24 @@ const collectCatalogOccurrences = (
     return span ? [[entry.key, span] as const] : [];
   });
   const versions = new Map(versionSpans);
-  for (const entry of sectionEntries(entries, "plugins")) {
-    const ref = tomlFields(entry).get("version.ref");
+  for (const entry of entries) {
+    const ref = protectedCatalogRef(entry);
     if (ref) blocked.add(ref.value);
   }
   const libraries = sectionEntries(entries, "libraries");
   return libraries.flatMap((entry) => catalogLibrary(entry, versions) ?? []);
+};
+
+const protectedCatalogRef = (entry: JavaManifestEntry): JavaVersionSpan | undefined => {
+  const path = entry.section ? entry.section + "." + entry.key : entry.key;
+  if (!/^(plugins|libraries)\./.test(path)) return undefined;
+  if (path.startsWith("plugins.")) {
+    const inline = tomlFields(entry).get("version.ref");
+    if (inline) return inline;
+  }
+  if (path.endsWith(".version.ref")) return tomlString(entry);
+  if (path.endsWith(".version")) return tomlFields(entry).get("ref");
+  return undefined;
 };
 
 const catalogLibrary = (
@@ -389,12 +419,12 @@ const tomlEntries = (content: string): JavaManifestEntry[] => {
   for (const match of content.matchAll(/[^\r\n]+/g)) {
     const line = match[0];
     const header = JAVA_PATTERNS.TOML_SECTION.exec(line);
-    if (header) section = header[1];
+    if (header) section = header[1].replace(/["'\s]/g, "");
     const entry = JAVA_PATTERNS.TOML_ENTRY.exec(line);
     if (!entry) continue;
-    const key = entry[1] ?? entry[2] ?? entry[3];
-    const valueOffset = match.index + line.length - entry[4].length;
-    const value = entry[4].replace(JAVA_PATTERNS.TOML_COMMENT, (text, comment) =>
+    const key = entry[1].replace(/["'\s]/g, "");
+    const valueOffset = match.index + line.length - entry[2].length;
+    const value = entry[2].replace(JAVA_PATTERNS.TOML_COMMENT, (text, comment) =>
       comment ? "" : text,
     );
     entries[entries.length] = { section, key, value, valueOffset };

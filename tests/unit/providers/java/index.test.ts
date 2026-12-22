@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertRejects, assertThrows } from "../../../helpers/assertions";
+import { Prompt } from "../../../../src/dx";
+import type { PromptChoice } from "../../../../src/dx/types";
 import { JavaProvider } from "../../../../src/providers/java";
 import {
   latestJavaVersion,
@@ -291,6 +293,33 @@ variants.forEach(([partial, first]) => {
   });
 });
 
+test("interactive updates keep the unselected Guava variant and its cached resolution", async () => {
+  const name = "com.google.guava:guava";
+  const jre = pom(dependency("com.google.guava", "guava", "32.1.3-jre"));
+  const android = jre.replace("-jre", "-android");
+  const files = { "a/pom.xml": android, "b/pom.xml": jre };
+  const options = projectFiles("interactive", files);
+  const lookup = mockCentral(["33.4.0-android", "33.4.0-jre"], name);
+  mock.method(Prompt.prototype, "select", (_: string, choices: PromptChoice[]) => {
+    const selected = choices.filter((item) => item.name.includes("-jre"));
+    return Promise.resolve(selected.map((item) => item.value));
+  });
+  await checkFiles({ ...options, interactive: true });
+  assert.equal(readFileSync(join(options.rootDir, "a/pom.xml"), "utf8"), android);
+  assert.equal(
+    readFileSync(join(options.rootDir, "b/pom.xml"), "utf8"),
+    jre.replace("32.1.3", "33.4.0"),
+  );
+  const calls = lookup.mock.callCount();
+  projectFiles("interactive", files);
+  await checkFiles(options);
+  assert.equal(lookup.mock.callCount(), calls);
+  assert.equal(
+    readFileSync(join(options.rootDir, "a/pom.xml"), "utf8"),
+    android.replace("32.1.3", "33.4.0"),
+  );
+});
+
 [false, true].forEach((pinned) => {
   test(`duplicate Gradle test declarations respect patch level, pinned=${pinned}`, async () => {
     const lookup = mockCentral(["1.3.1"]);
@@ -371,6 +400,33 @@ test("an edit cannot change the project version or a catalog plugin", () => {
       "shared property v",
     );
   }
+});
+
+test("catalog shared keys protect nested tables and dotted references", async () => {
+  const file = "gradle/libs.versions.toml";
+  const library =
+    '[versions]\nkotlin = "2.0.0"\n[libraries]\nstdlib = { module="g:lib", version.ref="kotlin" }\n';
+  const consumers = [
+    '[plugins]\nversion = { id="org.jetbrains.kotlin.jvm", version.ref="kotlin" }',
+    '[plugins.kotlin-jvm]\nid="org.jetbrains.kotlin.jvm"\nversion.ref="kotlin"',
+    '[plugins]\nkotlin-jvm.id="org.jetbrains.kotlin.jvm"\nkotlin-jvm.version.ref="kotlin"',
+    '[plugins."kotlin-jvm"]\nid="org.jetbrains.kotlin.jvm"\nversion . ref="kotlin"',
+    '[libraries.other]\nmodule="g:other"\n[libraries.other.version]\nref="kotlin"',
+  ];
+  const codependencies = [{ "g:lib": "2.1.0" }];
+  const checkCatalog = async (original: string) => {
+    const options = projectFiles("nested-catalog", { [file]: original });
+    for (const dryRun of [true, false]) {
+      await assert.rejects(
+        checkFiles({ ...options, codependencies, dryRun }),
+        /shared property kotlin/,
+      );
+      assert.equal(readFileSync(join(options.rootDir, file), "utf8"), original);
+    }
+  };
+  const plugin = 'plugins.kotlin-jvm = { id="org.jetbrains.kotlin.jvm", version.ref="kotlin" }\n';
+  await checkCatalog(plugin + library);
+  for (const consumer of consumers) await checkCatalog(library + consumer);
 });
 
 test("Maven and Gradle use the owning manager's ordering independent of metadata order", async () => {
@@ -581,6 +637,89 @@ test("reactor parents are local and inherited references block a parent edit", a
   assert.equal(lookup.mock.callCount(), 1);
   assert.equal(readFileSync(join(options.rootDir, "pom.xml"), "utf8"), project);
   assert.equal(readFileSync(join(options.rootDir, "child/pom.xml"), "utf8"), child);
+});
+
+test("child-only targets respect Maven relativePath and the parent coordinates", async () => {
+  const id = "<groupId>g</groupId><artifactId>parent</artifactId><version>1</version>";
+  const parent = "<project>" + id + "<packaging>pom</packaging></project>";
+  const files = ["app/pom.xml"];
+  const codependencies = [{ "g:parent": "2" }];
+  const cases = [
+    ["", true],
+    ["<relativePath>../base/pom.xml</relativePath>", true],
+    ["<relativePath>../base</relativePath>", true],
+    ["<relativePath/>", false],
+    ["<relativePath>../other/pom.xml</relativePath>", false],
+  ] as const;
+  for (const [path, local] of cases) {
+    const child = `<project><parent>${id}${path}</parent><artifactId>app</artifactId></project>`;
+    const other = parent.replace(">parent<", ">unrelated<");
+    const options = projectFiles("local-parent", {
+      "pom.xml": parent,
+      "base/pom.xml": parent,
+      "other/pom.xml": other,
+      "app/pom.xml": child,
+    });
+    const policy = { ...options, files, codependencies };
+    const preview = await checkFiles({ ...policy, dryRun: true });
+    assert.equal(preview[0]?.willUpdate ?? false, !local, path);
+    await checkFiles(policy);
+    const expected = local ? child : child.replace(">1<", ">2<");
+    assert.equal(readFileSync(join(options.rootDir, files[0]), "utf8"), expected);
+  }
+});
+
+test("a target rooted at the child leaves a parent above the root alone", async () => {
+  const id = "<groupId>g</groupId><artifactId>parent</artifactId><version>1</version>";
+  const child = `<project><parent>${id}</parent><artifactId>app</artifactId></project>`;
+  const project = projectFiles("child-root", {
+    "pom.xml": `<project>${id}</project>`,
+    "app/pom.xml": child,
+  });
+  const rootDir = join(project.rootDir, "app");
+  await checkFiles({ ...project, rootDir, codependencies: [{ "g:parent": "2" }] });
+  assert.equal(readFileSync(join(rootDir, "pom.xml"), "utf8"), child);
+});
+
+test("a child override cannot move an inherited dependency", async () => {
+  const id = "<groupId>g</groupId><artifactId>parent</artifactId><version>1</version>";
+  const parent = pom(dependency("g", "excluded", "${v}"), "<v>1</v>").replace(
+    "<project>",
+    "<project>" + id,
+  );
+  const child = pom(dependency("g", "selected", "${v}"), "<v>2</v>").replace(
+    "<project>",
+    "<project><parent>" + id + "</parent><artifactId>app</artifactId>",
+  );
+  const options = projectFiles("child-override", { "pom.xml": parent, "app/pom.xml": child });
+  const codependencies = [{ "g:selected": "3" }];
+  for (const dryRun of [true, false]) {
+    await assert.rejects(checkFiles({ ...options, codependencies, dryRun }), /shared property v/);
+    assert.equal(readFileSync(join(options.rootDir, "app/pom.xml"), "utf8"), child);
+    assert.equal(readFileSync(join(options.rootDir, "pom.xml"), "utf8"), parent);
+  }
+});
+
+test("a child sees grandparent references even when it sorts before its parent", async () => {
+  const id = "<groupId>g</groupId><artifactId>root</artifactId><version>1</version>";
+  const root = pom(dependency("g", "excluded", "${v}"), "<v>1</v>").replace(
+    "<project>",
+    "<project>" + id,
+  );
+  const middle = `<project><parent>${id}</parent><artifactId>base</artifactId></project>`;
+  const parent = id.replace(">root<", ">base<");
+  const child = pom(dependency("g", "selected", "${v}"), "<v>2</v>").replace(
+    "<project>",
+    `<project><parent>${parent}</parent><artifactId>app</artifactId>`,
+  );
+  const files = ["base/app/pom.xml", "base/pom.xml"];
+  const options = projectFiles("grandparent", {
+    "pom.xml": root,
+    "base/pom.xml": middle,
+    "base/app/pom.xml": child,
+  });
+  const codependencies = [{ "g:selected": "3" }];
+  await assert.rejects(checkFiles({ ...options, files, codependencies }), /shared property v/);
 });
 
 test("a module outside the selected file set makes a shared property ambiguous", async () => {

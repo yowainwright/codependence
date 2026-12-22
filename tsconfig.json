@@ -22,6 +22,6 @@
     "skipLibCheck": true,
     "sourceMap": false
   },
-  "include": ["src", "test"],
+  "include": ["src", "test", "tests/unit/fixtures/*.ts"],
   "exclude": ["dist", "page/**"]
 }

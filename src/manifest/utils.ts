@@ -1,6 +1,6 @@
 import { JAVA_PATTERNS } from "../providers/java/constants";
 import type { DependencyManifest, VersionStrategy } from "../providers/types";
-import type { Level, VersionDiff, VersionDiffContext, VersionResolution } from "../types";
+import type { Level, VersionDiff, VersionResolution } from "../types";
 import { logger } from "../observability";
 import { rubyExpectedVersion, rubyVersionTypes, rubyWithinLevel } from "../providers/ruby/utils";
 import { DEP_SECTIONS } from "./constants";
@@ -14,7 +14,13 @@ import {
   VERSION_COMPARISON_PREFIXES,
   VERSION_PREFIXES,
 } from "./constants";
-import type { CacheEntry, CacheStats, ValidationResult, VersionDiffOptions } from "./types";
+import type {
+  CacheEntry,
+  CacheStats,
+  DependencyUpdateContext,
+  ValidationResult,
+  VersionDiffOptions,
+} from "./types";
 
 export class ResponseCache {
   private cache = new Map<string, CacheEntry>();
@@ -293,7 +299,7 @@ const versionDiffsForDependency = (
   packageJson: Pick<DependencyManifest, "dependencyVersions" | "resolvedDependencyVersions">,
   packageName: string,
   versions: { current: string; latest: string },
-  context: VersionDiffContext,
+  context: DependencyUpdateContext,
 ): VersionDiff[] => {
   const { current: currentVersion, latest: latestVersion } = versions;
   const resolvedDiffs = resolvedVersionDiffs(packageJson, packageName, context);
@@ -325,7 +331,7 @@ const versionForComparison = (
 const resolvedVersionDiffs = (
   packageJson: Pick<DependencyManifest, "resolvedDependencyVersions">,
   packageName: string,
-  context: VersionDiffContext,
+  context: DependencyUpdateContext,
 ): VersionDiff[] => {
   const resolvedVersions = packageJson.resolvedDependencyVersions?.[packageName];
   if (!resolvedVersions) return [];
@@ -339,7 +345,7 @@ const toVersionDiff = (
   pkgName: string,
   currentVersion: string,
   latestVersion: string,
-  context: VersionDiffContext,
+  context: DependencyUpdateContext,
 ): VersionDiff => {
   const { codependencies, permissive, level, versionStrategy } = context;
   const currentVersionTypes = constructVersionTypes(currentVersion, versionStrategy);
@@ -379,9 +385,11 @@ const resolvedPackageNames = (
   return new Set(packageNames);
 };
 
+export const versionKey = (name: string, current: string): string => `${name}\0${current}`;
+
 const versionDiffKey = (diff: VersionDiff, resolvedPackages: ReadonlySet<string>): string => {
   const current = resolvedPackages.has(diff.package) ? diff.current : "";
-  return `${diff.package}\0${current}\0${diff.latest}`;
+  return `${versionKey(diff.package, current)}\0${diff.latest}`;
 };
 
 const buildValidationResult = (warnings: string[], errors: string[]): ValidationResult => {

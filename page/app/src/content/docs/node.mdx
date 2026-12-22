@@ -102,7 +102,7 @@ const diffs = await checkFiles({
 
 </CodeDemo>
 
-Check the manifests selected by a `CheckFiles` object. A plain check rejects when a version needs updating. Request `format` to collect diff records and handle the result yourself.
+Check the manifests selected by a `CheckFiles` or `JavaCheckFiles` object. A plain check rejects when a version needs updating. Request `format` to collect diff records and handle the result yourself.
 
 ### `codependence(options)`
 
@@ -307,7 +307,20 @@ await checkFiles({
 
 </CodeDemo>
 
-`ProviderLanguage` accepts the existing `SupportedLanguage` values plus `"java"`. Select Java explicitly to check Maven or Gradle files.
+`CheckFiles` uses `SupportedLanguage`. For Java, use `JavaCheckFiles` with `language: "java"`. The same options work with `codependence` and `script`.
+
+```typescript
+import { checkFiles, type JavaCheckFiles } from "codependence";
+
+const options: JavaCheckFiles = {
+  language: "java",
+  files: ["app/pom.xml"],
+  codependencies: ["com.google.guava:guava"],
+  format: "json",
+};
+
+const diffs = await checkFiles(options);
+```
 
 ### `packageManager`
 
@@ -332,7 +345,7 @@ await checkFiles({
 
 </CodeDemo>
 
-`ConfiguredManager` accepts the existing `DependencyManager` values plus `"maven"` and `"gradle"`. With `language: "java"`, use `files` to select manifests for one manager.
+`CheckFiles` uses `DependencyManager`. With `JavaCheckFiles`, you can specify `"maven"` or `"gradle"` or let Codependence infer the manager from the selected files. Select one manager per call.
 
 ### `yarnConfig`
 

@@ -267,9 +267,11 @@ export interface JavaSource {
   content: string;
   occurrences: JavaVersionOccurrence[];
   blocked: Set<string>;
+  references?: Set<string>;
   inherited?: Set<string>;
   projectId?: string;
   parentId?: string;
+  parentPath?: string;
   modules?: string[];
 }
 

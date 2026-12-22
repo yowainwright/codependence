@@ -41,6 +41,7 @@ import {
   isExplicitTargetSpec,
   isWithinLevel,
   validatePackageName,
+  versionKey,
 } from "./utils";
 import { exec } from "../utils/process";
 import { readJavaTarget } from "../providers/java";
@@ -76,13 +77,14 @@ import type {
   UpdateVersionOptions,
   NormalizedCheckFiles,
   FileCheckContext,
+  FileCheckSelection,
   FileCheckVersions,
   FileCheckPreview,
+  ConstructVersionMapOptions,
+  ManifestCheckOptions,
 } from "./types";
 import type {
-  CheckFiles,
-  ConstructVersionMapOptions,
-  CheckDependenciesForVersionOptions,
+  ProviderCheckFiles as CheckFiles,
   DepToUpdateItem,
   DepsToUpdate,
   VersionDiff,
@@ -279,7 +281,7 @@ export const constructDeps = <T extends DependencySections>(
 export const buildUpdateLists = <T extends DependencySections>(
   versionMap: Record<string, string>,
   json: T,
-  options: CheckDependenciesForVersionOptions,
+  options: ManifestCheckOptions,
   codependencies?: Array<string>,
 ): DepsToUpdate => {
   const { dependencies, devDependencies, peerDependencies, optionalDependencies } = json;
@@ -303,7 +305,8 @@ export const filterSelectedDeps = (
     return { shouldUpdate: false, depNames, versionMap };
   }
 
-  const filteredDepNames = depNames.filter((dep) => selected.includes(dep));
+  const selectedNames = new Set(selected);
+  const filteredDepNames = depNames.filter((dep) => selectedNames.has(dep));
   const filteredVersionMap = filteredDepNames.reduce((acc: Record<string, string>, dep) => {
     const version = versionMap[dep];
     if (version) acc[dep] = version;
@@ -324,7 +327,7 @@ export const checkFiles = async (options: CheckFiles): Promise<VersionDiff[] | v
     const preview = previewFileCheck(context, versions);
     const shouldUpdate = context.options.update && !context.options.dryRun;
     const selection = preview.isInteractiveUpdate
-      ? await applyInteractiveSelection(preview.allDiffs, versions.depNames, versions.versionMap)
+      ? await applyInteractiveSelection(preview.allDiffs, versions, context.versionResolver)
       : { ...versions, shouldUpdate };
     const confirmedSelection = await confirmMajorUpdates(context, selection);
     await applyFileCheck(context, preview, confirmedSelection);
@@ -502,7 +505,7 @@ const buildSectionUpdateList = (
   dependencies: Record<string, string> | undefined,
   json: DependencySections,
   versionMap: Record<string, string>,
-  options: CheckDependenciesForVersionOptions & { codependencies: string[] },
+  options: ManifestCheckOptions & { codependencies: string[] },
 ): DepToUpdateItem[] => {
   const {
     codependencies,
@@ -652,46 +655,44 @@ const logDependencyIssueList = (list: DepToUpdateItem[]): void => {
 
 const applyInteractiveSelection = async (
   allDiffs: VersionDiff[],
-  depNames: string[],
-  versionMap: Record<string, string>,
-): Promise<InteractiveResult> => {
-  const diffsNeedingUpdate = allDiffs.filter((d) => d.willUpdate);
-  const candidateDepNames = diffsNeedingUpdate.map((diff) => diff.package);
-
-  if (diffsNeedingUpdate.length === 0) {
-    return {
-      shouldUpdate: true,
-      depNames,
-      versionMap,
-    };
-  }
-
-  const selected = await promptForSelection(allDiffs);
-  if (selected.length === 0) return filterSelectedDeps(selected, depNames, versionMap);
-  const result = filterSelectedDeps(selected, candidateDepNames, versionMap);
-  return Object.assign({}, result, { depNames });
+  versions: FileCheckVersions,
+  resolver: VersionResolver,
+): Promise<FileCheckSelection> => {
+  const candidates = allDiffs.filter((diff) => diff.willUpdate);
+  if (!candidates.length) return { ...versions, shouldUpdate: true };
+  const { depNames, versionMap } = versions;
+  const selected = await promptForSelection(candidates, resolver.resolvedDependencyVersions);
+  if (!selected.length) return filterSelectedDeps([], depNames, versionMap);
+  const selectedVersions = new Set(selected);
+  const names = candidates.flatMap(({ package: name, current }) => {
+    const chosen = selectedVersions.has(name) || selectedVersions.has(versionKey(name, current));
+    return chosen ? [name] : [];
+  });
+  const result = filterSelectedDeps(names, Object.keys(versionMap), versionMap);
+  return { ...result, depNames, selectedVersions };
 };
 
-const promptForSelection = async (allDiffs: VersionDiff[]): Promise<string[]> => {
-  const diffsNeedingUpdate = allDiffs.filter((d) => d.willUpdate);
-
-  if (diffsNeedingUpdate.length === 0) return [];
-
+const promptForSelection = async (
+  candidates: VersionDiff[],
+  resolutions: ResolvedDependencyVersions,
+): Promise<string[]> => {
   const prompt = new Prompt();
-  const choices = diffsNeedingUpdate.map((diff) => ({
-    name: `${diff.package} (${diff.current} -> ${diff.latest})`,
-    value: diff.package,
-  }));
-  const selected = await prompt.select("Select packages to update:", choices);
-  prompt.close();
-
-  return selected;
+  const choices = candidates.map((diff) => {
+    const name = `${diff.package} (${diff.current} -> ${diff.latest})`;
+    const value = resolutions[diff.package] ? versionKey(diff.package, diff.current) : diff.package;
+    return { name, value };
+  });
+  try {
+    return await prompt.select("Select packages to update:", choices);
+  } finally {
+    prompt.close();
+  }
 };
 
 const confirmMajorUpdates = async (
   context: FileCheckContext,
-  selection: InteractiveResult,
-): Promise<InteractiveResult> => {
+  selection: FileCheckSelection,
+): Promise<FileCheckSelection> => {
   if (!canConfirmMajorUpdates(context.options)) return selection;
   if (!selection.shouldUpdate) return selection;
   const majorDiffs = pendingMajorUpdates(context, selection);
@@ -727,13 +728,14 @@ const promptForMajorUpdates = async (majorDiffs: VersionDiff[]): Promise<boolean
 
 const pendingMajorUpdates = (
   context: FileCheckContext,
-  selection: InteractiveResult,
+  selection: FileCheckSelection,
 ): VersionDiff[] => {
   const { manifests, versionResolver, isPreciseMode, options } = context;
-  const resolvedManifests = withResolvedDependencyVersions(
-    manifests,
+  const resolutions = selectedVersionResolutions(
     versionResolver.resolvedDependencyVersions,
+    selection,
   );
+  const resolvedManifests = withResolvedDependencyVersions(manifests, resolutions);
   const diffOptions = { permissive: isPreciseMode, level: options.level };
   const allDiffs = resolvedManifests.flatMap(({ manifest, provider }) => {
     const comparableManifest = Object.assign({}, manifest, {
@@ -754,10 +756,10 @@ const pendingMajorUpdates = (
 };
 
 const excludeMajorUpdates = (
-  selection: InteractiveResult,
+  selection: FileCheckSelection,
   majorDiffs: VersionDiff[],
   provider: DependencyProvider,
-): InteractiveResult => {
+): FileCheckSelection => {
   const normalize = getPackageNormalizer(provider);
   const skippedNames = majorDiffs.map((diff) => normalize?.(diff.package) ?? diff.package);
   const skippedPackages = new Set(skippedNames);
@@ -812,7 +814,7 @@ const loadManifests = (
   >,
 ): LoadedManifest[] => {
   const java = options.language === LANGUAGES.JAVA;
-  const sources = java ? readJavaTarget(files.map((file) => resolve(rootDir, file))) : undefined;
+  const sources = java ? readJavaTarget(files, rootDir) : undefined;
   return files.map((file) => {
     const path = resolve(rootDir, file);
     const language =
@@ -1525,7 +1527,7 @@ const previewFileCheck = (
 const applyFileCheck = async (
   context: FileCheckContext,
   preview: FileCheckPreview,
-  selection: InteractiveResult,
+  selection: FileCheckSelection,
 ): Promise<void> => {
   const { options, manifests, versionResolver, isPreciseMode } = context;
   const hasFormatOutput = options.format !== undefined;
@@ -1533,7 +1535,7 @@ const applyFileCheck = async (
   const shouldSilenceCheckOutput = options.silent || hasFormatOutput || preview.shouldDisplayDiffs;
   const resolutions = selectedVersionResolutions(
     versionResolver.resolvedDependencyVersions,
-    selection.versionMap,
+    selection,
   );
   const updateManifests = withResolvedDependencyVersions(manifests, resolutions);
   const isOutOfDate = await checkLoadedManifests({
@@ -1662,7 +1664,7 @@ const createNormalizedNameSet = (names: string[], normalize: PackageNormalizer):
 const checkManifestDependenciesForVersion = (
   versionMap: Record<string, string>,
   loadedManifest: LoadedManifest,
-  options: CheckDependenciesForVersionOptions,
+  options: ManifestCheckOptions,
   codependencies?: Array<string>,
 ): DepsToUpdate | undefined => {
   const { isDebugging, isSilent } = options;
@@ -1778,7 +1780,7 @@ const reportManifestCheck = (
   return true;
 };
 
-const matchedFileOptions = (config: CheckDependenciesForVersionOptions): MatchedFileOptions => {
+const matchedFileOptions = (config: ManifestCheckOptions): MatchedFileOptions => {
   const {
     isUpdating = false,
     isDebugging = false,
@@ -1845,13 +1847,26 @@ const manifestVersionsFor = (manifest: DependencyManifest, packageName: string):
 
 const selectedVersionResolutions = (
   resolutions: ResolvedDependencyVersions,
-  versionMap: Record<string, string>,
+  { versionMap, selectedVersions }: FileCheckSelection,
 ): ResolvedDependencyVersions => {
   const entries = Object.entries(resolutions).map(([name, versions]) => {
     const isSelected = versionMap[name] !== undefined;
-    if (isSelected) return [name, versions];
-    const unchangedVersions = dependencyVersionResolutions(Object.keys(versions));
-    return [name, unchangedVersions];
+    if (!isSelected) return [name, dependencyVersionResolutions(Object.keys(versions))];
+    const allVersions = !selectedVersions || selectedVersions.has(name);
+    if (allVersions) return [name, versions];
+    return [name, selectedPackageVersions(name, versions, selectedVersions)];
+  });
+  return Object.fromEntries(entries);
+};
+
+const selectedPackageVersions = (
+  name: string,
+  versions: Readonly<Record<string, string>>,
+  selected: ReadonlySet<string>,
+): Record<string, string> => {
+  const entries = Object.entries(versions).map(([current, latest]) => {
+    const chosen = selected.has(versionKey(name, current));
+    return [current, chosen ? latest : current];
   });
   return Object.fromEntries(entries);
 };
