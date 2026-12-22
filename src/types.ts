@@ -2,7 +2,7 @@ import type { BUILTIN_MANAGERS, LANGUAGES } from "./providers/constants.js";
 import type { INIT_TYPES } from "./constants.js";
 import configurationSchema from "./config/schema.json" with { type: "json" };
 
-type VersionStrategy = "semver" | "exact" | "ruby" | "java";
+type VersionStrategy = "semver" | "exact" | "ruby";
 
 export type CodeDependenciesItem = string | Record<string, string>;
 export type CodeDependencies = Array<CodeDependenciesItem>;
@@ -17,7 +17,7 @@ export type ConfiguredManager = keyof typeof BUILTIN_MANAGERS;
 export type SupportedLanguage = Exclude<ProviderLanguage, "java">;
 export type DependencyManager = Exclude<ConfiguredManager, "gradle" | "maven">;
 
-export type CodependenceTarget = {
+export type ConfiguredTarget = {
   manager: ConfiguredManager;
   codependencies?: CodeDependencies;
   files?: Array<string>;
@@ -29,6 +29,8 @@ export type CodependenceTarget = {
   lockfile?: LockfilePolicy;
 };
 
+export type CodependenceTarget = ConfiguredTarget & { manager: DependencyManager };
+
 export type CodependenceManifest = Omit<CodependenceTarget, "files" | "rootDir"> & {
   name?: string;
   path: string;
@@ -36,7 +38,7 @@ export type CodependenceManifest = Omit<CodependenceTarget, "files" | "rootDir">
 
 export type CodependenceManifestConfig = Record<string, CodependenceManifest>;
 
-export type Options = {
+export type ConfiguredOptions = {
   $schema?: string;
   isTestingCLI?: boolean;
   isTestingAction?: boolean;
@@ -66,12 +68,18 @@ export type Options = {
   legend?: boolean;
   level?: Level;
   mode?: Mode;
-  targets?: CodependenceTarget[];
+  targets?: ConfiguredTarget[];
   target?: ConfiguredManager[];
   lockfile?: LockfilePolicy;
 };
 
-export type CheckFiles = {
+export type Options = Omit<ConfiguredOptions, "language" | "targets" | "target"> & {
+  language?: SupportedLanguage;
+  targets?: CodependenceTarget[];
+  target?: DependencyManager[];
+};
+
+export type ProviderCheckFiles = {
   codependencies?: CodeDependencies;
   files?: Array<string>;
   rootDir?: string;
@@ -98,6 +106,16 @@ export type CheckFiles = {
   packageManager?: ConfiguredManager;
   deferFailure?: boolean;
   onDeferredFailure?: () => void;
+};
+
+export type CheckFiles = ProviderCheckFiles & {
+  language?: SupportedLanguage;
+  packageManager?: DependencyManager;
+};
+
+export type JavaCheckFiles = ProviderCheckFiles & {
+  language: "java";
+  packageManager?: "maven" | "gradle";
 };
 
 export type CheckDependenciesForVersionOptions = {
@@ -132,7 +150,7 @@ export type CodependenceConfig = {
   config?: CodependenceManifestConfig;
   codependencies?: CodeDependencies;
   permissive?: boolean;
-  language?: ProviderLanguage;
+  language?: SupportedLanguage;
   level?: Level;
   mode?: Mode;
   lockfile?: LockfilePolicy;
@@ -183,7 +201,7 @@ export type VersionResolution = {
 
 export type ConstructVersionMapOptions = {
   codependencies: CodeDependencies;
-  language?: ProviderLanguage;
+  language?: SupportedLanguage;
   exec?: ExecFunction;
   debug?: boolean;
   yarnConfig?: boolean;
@@ -245,9 +263,11 @@ export type ActionConfigs = {
   pathConfig: Record<string, unknown>;
 };
 
-export declare const checkFiles: (options?: CheckFiles) => Promise<VersionDiff[] | void>;
+export declare function checkFiles(options: JavaCheckFiles): Promise<VersionDiff[] | void>;
+export declare function checkFiles(options?: CheckFiles): Promise<VersionDiff[] | void>;
 export declare const codependence: typeof checkFiles;
 export declare const schema: typeof configurationSchema;
-export declare const script: (options?: CheckFiles) => Promise<void>;
+export declare function script(options: JavaCheckFiles): Promise<void>;
+export declare function script(options?: CheckFiles): Promise<void>;
 
 export default codependence;

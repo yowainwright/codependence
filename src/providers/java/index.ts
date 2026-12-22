@@ -1,6 +1,7 @@
-import { readFileSync, writeFileSync } from "fs";
-import { dirname, resolve } from "node:path";
+import { readFileSync, realpathSync, writeFileSync } from "fs";
+import { dirname, resolve, sep } from "node:path";
 import type { DepToUpdateItem } from "../../types";
+import { getPathInfo } from "../../utils/fs";
 import { LANGUAGES } from "../constants";
 import type {
   DependencyManifest,
@@ -95,19 +96,40 @@ export class JavaProvider implements DependencyProvider {
   }
 }
 
-export const readJavaTarget = (paths: string[]): Map<string, JavaSource> => {
+export const readJavaTarget = (paths: string[], rootDir: string): Map<string, JavaSource> => {
   const files = new Map<string, JavaSource>();
   const projects = new Map<string, JavaSource>();
-  for (const path of paths) {
+  for (const file of paths) {
+    const path = resolve(rootDir, file);
     const source = javaSource(path, readJavaFile(path));
     files.set(path, source);
     if (source.projectId) projects.set(source.projectId, source);
   }
+  for (const [path, source] of files) indexLocalParents(path, source, projects, rootDir);
   for (const [path, source] of files) {
     const incomplete = hasMissingModule(path, source, files);
     linkProject(source, projects, incomplete);
   }
   return files;
+};
+
+const indexLocalParents = (
+  file: string,
+  source: JavaSource,
+  projects: Map<string, JavaSource>,
+  rootDir: string,
+): void => {
+  while (source.parentId && source.parentPath && !projects.has(source.parentId)) {
+    const path = resolve(dirname(file), source.parentPath);
+    const candidate = getPathInfo(path)?.isDirectory ? resolve(path, "pom.xml") : path;
+    if (!getPathInfo(candidate)?.isFile) return;
+    file = realpathSync(candidate);
+    if (!file.startsWith(realpathSync(rootDir) + sep)) return skipParentVersion(source);
+    const parent = javaSource(file, readJavaFile(file));
+    if (parent.projectId !== source.parentId) return;
+    projects.set(source.parentId, parent);
+    source = parent;
+  }
 };
 
 const readJavaFile = (path: string): string => {
@@ -135,7 +157,7 @@ const linkProject = (
   if (incomplete) blockProperties(source);
   let parent = source.parentId && projects.get(source.parentId);
   if (!parent) return;
-  source.occurrences = source.occurrences.filter((item) => !item.parent);
+  skipParentVersion(source);
   const visited = new Set([source]);
   while (parent && !visited.has(parent)) {
     visited.add(parent);
@@ -145,8 +167,13 @@ const linkProject = (
   }
 };
 
+const skipParentVersion = (source: JavaSource): void => {
+  source.occurrences = source.occurrences.filter((item) => !item.parent);
+};
+
 const blockReferences = (parent: JavaSource, child: JavaSource): void => {
   for (const name of child.inherited ?? []) parent.blocked.add(name);
+  for (const name of parent.references ?? []) child.blocked.add(name);
 };
 
 const blockProperties = (source: JavaSource): void => {

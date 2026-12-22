@@ -183,9 +183,13 @@ codependence --target maven --update
 
 If a Maven profile overrides a version property used by a top-level dependency, both dry runs and updates reject edits to that property. Codependence does not evaluate profile activation.
 
+When you select only a child POM, Codependence checks Maven's `relativePath` (default `../pom.xml`). A matching local parent keeps its version. If the file exists outside the target root, Codependence skips the parent update without reading the file. An empty `<relativePath/>` disables the lookup.
+
+Codependence also blocks edits to child properties referenced by a local ancestor. Set the target root high enough to include the ancestor POMs you want checked.
+
 For Gradle, use `"manager": "gradle"`. Codependence reads libraries in `gradle/libs.versions.toml` and literal dependencies such as `implementation("group:artifact:1.0")` in `build.gradle` and `build.gradle.kts`. It leaves `gradle.lockfile` unchanged. [Run Gradle with `--write-locks`](https://docs.gradle.org/current/userguide/dependency_locking.html#generating_and_updating_dependency_locks) for the configurations you use.
 
-If a shared property or `version.ref` would move an excluded dependency or a catalog plugin, the check fails before writing files in that target. Split the shared key or select matching versions for all its consumers.
+If a shared property or `version.ref` would move an excluded dependency or a catalog plugin, the check fails before writing files in that target. This includes references in nested tables such as `[plugins.kotlin-jvm]` and dotted keys such as `kotlin-jvm.version.ref`. Split the shared key or select matching versions for all its consumers.
 
 ## Planned support
 

@@ -1127,6 +1127,9 @@ See the [GitHub Action guide](.github/ACTION.md) for lockfile requirements and P
 
 The Node API checks and updates dependencies for the same package managers from JavaScript or TypeScript.
 
+For Java, `checkFiles`, `codependence`, and `script` accept `JavaCheckFiles` with
+`language: "java"` and an optional `packageManager` of `"maven"` or `"gradle"`.
+
 #### `checkFiles(options?: CheckFiles)`
 
 > Type: **`(options?: CheckFiles) => Promise<VersionDiff[] | void>`**
@@ -1366,6 +1369,9 @@ Maven, or Gradle. An explicit version pin skips the lookup.
   count as dev dependencies. A version can reference a property in the same POM.
   If a profile overrides a property used by a top-level dependency, Codependence
   blocks edits to that property because it cannot determine which profiles are active.
+  It also blocks edits to child properties referenced by a local ancestor.
+  Even for a child-only scan, Maven's `relativePath` (default `../pom.xml`) protects
+  matching local parents. An empty `<relativePath/>` disables the lookup.
 - `gradle` reads libraries in `gradle/libs.versions.toml`, including `version.ref`,
   and literal coordinates in common dependency declarations such as
   `implementation("group:artifact:1.0")` in `build.gradle` and `build.gradle.kts`.
@@ -1374,7 +1380,8 @@ Maven, or Gradle. An explicit version pin skips the lookup.
 - Latest versions stay in the current version's qualifier family, so `32.1.3-jre`
   moves to the newest `-jre` release, never `-android`. Pre-releases such as
   `-M1`, `-RC1`, `-beta`, and `-SNAPSHOT` are skipped unless the current version is
-  one.
+  one. In interactive mode, selecting the `-jre` update leaves an unselected
+  `-android` version unchanged.
 - Missing versions (BOM or parent managed), ranges, dynamic versions (`1.+`),
   interpolated values, and properties defined outside the file are left unchanged.
   Artifacts not on Maven Central, such as internal artifacts, are skipped.

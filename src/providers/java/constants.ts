@@ -17,12 +17,12 @@ export const JAVA_PATTERNS = {
     /(?:^|[.\-_+]|(?<=\d))(?:alpha|beta|milestone|rc|cr|snapshot|preview|pre|ea|dev|m(?=\d))(?=\d|[.\-_+]|$)/i,
   PRERELEASE_QUALIFIER:
     /(?:^|[.\-_+]|(?<=\d))(?:alpha|beta|milestone|rc|cr|snapshot|preview|pre|ea|dev|m(?=\d))[.\-_]?\d*/gi,
-  TOML_SECTION: /^\s*\[\s*["']?([\w.-]+)["']?\s*\]\s*(?:#.*)?$/,
-  TOML_ENTRY: /^\s*(?:"([^"]+)"|'([^']+)'|([\w.-]+))\s*=\s*(.*)$/,
+  TOML_SECTION: /^\s*\[([\w."'\s-]+)\]\s*(?:#.*)?$/,
+  TOML_ENTRY: /^\s*([\w"'-]+(?:\s*\.\s*[\w"'-]+)*)\s*=\s*(.*)$/,
   TOML_COMMENT: /"[^"]*"|'[^']*'|(#.*$)/g,
   TOML_STRING: /^(["'])([^"'\n]*)\1/,
   TOML_FIELD:
-    /(?:^|[{,])\s*["']?(module|group|name|version)(?:["']?\s*(?:\.|=\s*\{)\s*["']?(ref))?["']?\s*=\s*(["'])([^"'\n]*)\3/g,
+    /(?:^|[{,])\s*["']?(module|group|name|version|ref)(?:["']?\s*(?:\.|=\s*\{)\s*["']?(ref))?["']?\s*=\s*(["'])([^"'\n]*)\3/g,
   GRADLE_TOKEN:
     /\/\/[^\r\n]*|\/\*|"""[\s\S]*?(?:"""|(?![\s\S]))|'''[\s\S]*?(?:'''|(?![\s\S]))|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?:^|(?<=[;{}]))[ \t]*(\w+)(?:\s*(\()\s*|[ \t]+)(["'])([\w.-]+:[\w.-]+):([^"'$:@\s]+)((?::[\w.-]+)?(?:@\w+)?)\3/gm,
   GRADLE_CONFIGURATION:

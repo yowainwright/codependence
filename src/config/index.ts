@@ -1,7 +1,12 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { BUILTIN_MANAGERS, MANIFEST_FILES } from "../providers/constants";
-import type { CheckFiles, CodependenceManifest, CodependenceTarget, Options } from "../types";
+import type {
+  ProviderCheckFiles as CheckFiles,
+  CodependenceManifest,
+  ConfiguredTarget as CodependenceTarget,
+  ConfiguredOptions as Options,
+} from "../types";
 import { CONFIG_FILES, DEFAULT_MANAGER_FILES } from "./constants";
 import type { ConfigResult } from "./types";
 import { ConfigLoadError, loadPackageJson, loadRcFile } from "./utils";
