@@ -748,11 +748,10 @@ const pendingMajorUpdates = (
       diffOptions,
     );
   });
-  return allDiffs.filter((diff) => {
-    const crossesMajor = !isWithinLevel(diff.current, diff.latest, "minor");
-    const needsConfirmation = diff.willUpdate && crossesMajor;
-    return needsConfirmation;
-  });
+  const strategy = options.language === LANGUAGES.JAVA ? "java" : "semver";
+  return allDiffs.filter(
+    (diff) => diff.willUpdate && !isWithinLevel(diff.current, diff.latest, "minor", strategy),
+  );
 };
 
 const excludeMajorUpdates = (
