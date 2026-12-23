@@ -1,5 +1,7 @@
 import { afterEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { checkFiles, versionCache, requestDeduplicator } from "../../../src/manifest";
 import { NodeJSProvider, DockerProvider, RustProvider } from "../../../src/providers";
 import { Prompt } from "../../../src/dx";
@@ -98,6 +100,21 @@ const mockUpdateTerminal = (accepted = false) => {
   mock.method(logger, "info", () => {});
   return mock.method(Prompt.prototype, "confirm", () => Promise.resolve(accepted));
 };
+
+test("declining Java major updates skips 2-jre and applies 1.1-jre", async (t) => {
+  const confirm = mockUpdateTerminal();
+  const rootDir = mkdtempSync(join(import.meta.dirname, ".tmp-java-"));
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }));
+  const file = join(rootDir, "build.gradle.kts");
+  const original = 'implementation("g:major:1-jre")\nimplementation("g:minor:1-jre")\n';
+  writeFileSync(file, original);
+  const codependencies: CodeDependencies = [{ "g:major": "2-jre" }, { "g:minor": "1.1-jre" }];
+
+  await checkFiles({ rootDir, language: "java", codependencies, update: true, isCLI: true });
+
+  assert.strictEqual(confirm.mock.callCount(), 1);
+  assert.strictEqual(readFileSync(file, "utf8"), original.replace("minor:1-jre", "minor:1.1-jre"));
+});
 
 [false, true].forEach((accepted) => {
   test(`major confirmation checks every dependency section when accepted=${accepted}`, async () => {
