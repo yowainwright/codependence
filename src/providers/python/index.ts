@@ -2,33 +2,15 @@ import { readFileSync, writeFileSync } from "fs";
 import { exec } from "../../utils/process";
 import { logger } from "../../observability";
 import { LANGUAGES } from "../constants";
-import {
-  CONDA_MANIFEST_FILES,
-  MANIFEST_FILES,
-  PYTHON_MANIFEST_TYPES,
-  PYTHON_PATTERNS,
-  PYTHON_PACKAGE_MANAGERS,
-} from "./constants";
+import { PYTHON_PATTERNS, PYTHON_PACKAGE_MANAGERS } from "./constants";
 import type {
-  CondaWriteState,
   DependencyProvider,
   DependencyManifest,
   ProviderOptions,
-  PyprojectArrayContext,
   PythonManifestType,
   PythonPackageManager,
 } from "../types";
-
-import {
-  updateCondaLine,
-  updatePoetryDependencies,
-  readPyprojectArrayContext,
-  lineClosesPyprojectArray,
-  updatePyprojectDependencySpec,
-  updatePyprojectDependencyLine,
-  parseManifest,
-  capabilities,
-} from "./utils";
+import { capabilities, detectManifestType, parseManifest, updateManifest } from "./utils";
 export { parseRequirementLine, parsePoetryLine, parseCondaDependencyLine } from "./utils";
 
 export class PythonProvider implements DependencyProvider {
@@ -44,24 +26,8 @@ export class PythonProvider implements DependencyProvider {
     providerOptions: ProviderOptions = {},
   ) {
     this.options = providerOptions;
-    this.manifestType = this.detectManifestType(manifestPath);
+    this.manifestType = detectManifestType(manifestPath);
     this.packageManager = packageManager;
-  }
-
-  private detectManifestType(manifestPath: string): PythonManifestType {
-    if (manifestPath.endsWith(MANIFEST_FILES.REQUIREMENTS)) {
-      return PYTHON_MANIFEST_TYPES.REQUIREMENTS;
-    }
-    if (manifestPath.endsWith(MANIFEST_FILES.PYPROJECT)) {
-      return PYTHON_MANIFEST_TYPES.PYPROJECT;
-    }
-    if (manifestPath.endsWith(MANIFEST_FILES.PIPFILE)) {
-      return PYTHON_MANIFEST_TYPES.PIPFILE;
-    }
-    if (CONDA_MANIFEST_FILES.some((file) => manifestPath.endsWith(file))) {
-      return PYTHON_MANIFEST_TYPES.CONDA;
-    }
-    return PYTHON_MANIFEST_TYPES.REQUIREMENTS;
   }
 
   getLatestVersion(packageName: string): Promise<string> {
@@ -120,111 +86,8 @@ export class PythonProvider implements DependencyProvider {
   }
 
   writeManifest(filePath: string, manifest: DependencyManifest): void {
-    if (this.manifestType === PYTHON_MANIFEST_TYPES.REQUIREMENTS) {
-      this.writeRequirementsTxt(filePath, manifest);
-      return;
-    }
-
-    if (this.manifestType === PYTHON_MANIFEST_TYPES.PYPROJECT) {
-      this.writePyprojectToml(filePath, manifest);
-      return;
-    }
-
-    if (this.manifestType === PYTHON_MANIFEST_TYPES.CONDA) {
-      this.writeCondaEnvironment(filePath, manifest);
-      return;
-    }
-
-    this.writePipfile(filePath, manifest);
-  }
-
-  private writeRequirementsTxt(filePath: string, manifest: DependencyManifest): void {
     const content = readFileSync(filePath, "utf8");
-    const updated = content
-      .split("\n")
-      .map((line) => updatePyprojectDependencySpec(line, manifest.dependencies))
-      .join("\n");
-    writeFileSync(filePath, updated);
-  }
-
-  private writePyprojectToml(filePath: string, manifest: DependencyManifest): void {
-    const content = readFileSync(filePath, "utf8");
-    const hasPoetryDependencies = PYTHON_PATTERNS.POETRY_DEPS.test(content);
-    if (!hasPoetryDependencies) {
-      this.writePep621PyprojectToml(filePath, content, manifest);
-      return;
-    }
-
-    const updated = content.replace(PYTHON_PATTERNS.POETRY_DEPS, (section) =>
-      updatePoetryDependencies(section, manifest.dependencies),
-    );
-
-    writeFileSync(filePath, updated);
-  }
-
-  private writePep621PyprojectToml(
-    filePath: string,
-    content: string,
-    manifest: DependencyManifest,
-  ): void {
-    let currentSection: string | null = null;
-    let currentArray: PyprojectArrayContext | null = null;
-    let updatedLines: string[] = [];
-
-    for (const line of content.split("\n")) {
-      const sectionMatch = line.match(PYTHON_PATTERNS.PYPROJECT_SECTION);
-      if (sectionMatch) {
-        currentSection = sectionMatch[1];
-        currentArray = null;
-        updatedLines = updatedLines.concat(line);
-        continue;
-      }
-
-      const nextArray = readPyprojectArrayContext(currentSection, line);
-      if (nextArray) {
-        currentArray = nextArray;
-      }
-      if (!currentArray) {
-        updatedLines = updatedLines.concat(line);
-        continue;
-      }
-
-      const dependencies = manifest[currentArray.target] || {};
-      const updatedLine = updatePyprojectDependencyLine(line, dependencies);
-      updatedLines = updatedLines.concat(updatedLine);
-
-      if (lineClosesPyprojectArray(line)) {
-        currentArray = null;
-      }
-    }
-
-    const updated = updatedLines.join("\n");
-    writeFileSync(filePath, updated);
-  }
-
-  private writePipfile(filePath: string, manifest: DependencyManifest): void {
-    const content = readFileSync(filePath, "utf8");
-    const depEntries = Object.entries(manifest.dependencies)
-      .map(([name, version]) => `${name} = "${version}"`)
-      .join("\n");
-
-    const replacement = `[packages]\n${depEntries}\n\n`;
-    const updated = content.replace(PYTHON_PATTERNS.PIPFILE_PACKAGES, replacement);
-
-    writeFileSync(filePath, updated);
-  }
-
-  private writeCondaEnvironment(filePath: string, manifest: DependencyManifest): void {
-    const content = readFileSync(filePath, "utf8");
-    const state: CondaWriteState = {
-      inDependencies: false,
-      dependencyItemIndent: null,
-    };
-    const updated = content
-      .split("\n")
-      .map((line) => updateCondaLine(line, state, manifest.dependencies))
-      .join("\n");
-
+    const updated = updateManifest(this.manifestType, content, manifest);
     writeFileSync(filePath, updated);
   }
 

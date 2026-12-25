@@ -2,16 +2,10 @@ import { readFileSync, writeFileSync } from "fs";
 
 import { manifestOnlyResolution } from "../infra";
 import { LANGUAGES } from "../constants";
-import type { DependencyManifest, DependencyProvider } from "../types";
+import type { DependencyManifest, DependencyProvider, PackageFileContent } from "../types";
 import { HELM_PATTERNS } from "./constants";
 
-import {
-  updateHelmManifest,
-  isChartManifest,
-  updateHelmValuesManifest,
-  parseManifest,
-  capabilities,
-} from "./utils";
+import { updateHelmManifest, extractPackageFile, parseManifest, capabilities } from "./utils";
 
 export class HelmProvider implements DependencyProvider {
   readonly language = LANGUAGES.HELM;
@@ -21,6 +15,11 @@ export class HelmProvider implements DependencyProvider {
     return manifestOnlyResolution("Helm");
   }
 
+  readPackageFile(filePath: string): PackageFileContent {
+    const content = readFileSync(filePath, "utf8");
+    return extractPackageFile(content, filePath);
+  }
+
   readManifest(filePath: string): DependencyManifest {
     const content = readFileSync(filePath, "utf8");
     return parseManifest(filePath, content);
@@ -28,9 +27,8 @@ export class HelmProvider implements DependencyProvider {
 
   writeManifest(filePath: string, manifest: DependencyManifest): void {
     const content = readFileSync(filePath, "utf8");
-    const updated = isChartManifest(filePath)
-      ? updateHelmManifest(content, manifest.dependencies)
-      : updateHelmValuesManifest(filePath, content, manifest);
+    const { dependencies, resolvedDependencyVersions } = manifest;
+    const updated = updateHelmManifest(content, dependencies, resolvedDependencyVersions, filePath);
     writeFileSync(filePath, updated);
   }
 

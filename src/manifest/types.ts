@@ -3,6 +3,7 @@ import type {
   ConstructVersionMapOptions as VersionMapOptions,
   CheckDependenciesForVersionOptions,
   ConfiguredManager,
+  DepsToUpdate,
   InteractiveResult,
   Level,
   ProviderLanguage,
@@ -11,6 +12,7 @@ import type {
 } from "../types";
 import type {
   DependencyManifest,
+  PackageDependency,
   JavaSource,
   DependencyProvider,
   ResolvedDependencyVersions,
@@ -53,7 +55,12 @@ export interface LoadedManifest {
   packageManager: ConfiguredManager;
   provider: DependencyProvider;
   manifest: DependencyManifest;
+  deps?: readonly PackageDependency[];
   javaSource?: JavaSource;
+}
+
+export interface ManifestChanges extends LoadedManifest {
+  updates: DepsToUpdate;
 }
 
 export interface DependencySections {
@@ -66,7 +73,9 @@ export interface DependencySections {
 }
 
 export interface DependencyUpdateContext {
-  codependencies: string[];
+  targets: Record<string, string>;
+  pinned: ReadonlySet<string>;
+  diffs?: VersionDiff[];
   permissive: boolean;
   level: Level;
   versionStrategy: VersionStrategy;
@@ -83,8 +92,6 @@ export interface UpdateVersionOptions {
   versionStrategy?: VersionStrategy;
 }
 
-export type PackageNormalizer = (packageName: string) => string;
-
 export interface ProviderResolution {
   provider: DependencyProvider;
   packageManager: ConfiguredManager;
@@ -100,33 +107,6 @@ export interface VersionResolver {
 export interface VersionMapResolverOptions extends ConstructVersionMapOptions {
   resolveVersion: NonNullable<ConstructVersionMapOptions["resolveVersion"]>;
   cachePrefix: string;
-}
-
-export interface MatchedFileOptions {
-  isUpdating: boolean;
-  isDebugging: boolean;
-  isSilent: boolean;
-  isVerbose: boolean;
-  isQuiet: boolean;
-  isTesting: boolean;
-  permissive: boolean;
-  level: Level;
-}
-
-export interface CheckLoadedManifestsOptions {
-  manifests: LoadedManifest[];
-  versionMap: Record<string, string>;
-  isUpdating?: boolean;
-  isDebugging?: boolean;
-  isSilent?: boolean;
-  isVerbose?: boolean;
-  isQuiet?: boolean;
-  isTesting?: boolean;
-  permissive?: boolean;
-  codependencies?: string[];
-  level?: Level;
-  deferFailure?: boolean;
-  onBeforeOutput?: CheckFiles["onBeforeOutput"];
 }
 
 export interface PreciseModeOptions {
@@ -178,10 +158,4 @@ export interface FileCheckVersions {
 
 export interface FileCheckSelection extends InteractiveResult {
   selectedVersions?: ReadonlySet<string>;
-}
-
-export interface FileCheckPreview {
-  allDiffs: VersionDiff[];
-  shouldDisplayDiffs: boolean;
-  isInteractiveUpdate: boolean;
 }

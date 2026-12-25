@@ -145,7 +145,7 @@ const isExternalAction = (name: string): boolean => {
   return true;
 };
 
-const readUsesLine = (line: string): GitHubActionRef | null => {
+const readUsesLine = (line: string) => {
   const match = line.match(GITHUB_ACTIONS_PATTERNS.USES_LINE);
   if (!match) return null;
 
@@ -154,15 +154,15 @@ const readUsesLine = (line: string): GitHubActionRef | null => {
 
   const version = match[4];
   const ref = trackingRefForLine(version, match[6]);
-  const actionRef = { name, version, ref };
-  return actionRef;
+  return { name, version, ref, match };
 };
 
 const collectDependencyVersions = (actionRefs: GitHubActionRef[]): Record<string, string[]> => {
   const versions = new Map<string, string[]>();
   actionRefs.forEach(({ name, version }) => {
-    const currentVersions = versions.get(name) || [];
-    versions.set(name, currentVersions.concat(version));
+    const current = versions.get(name);
+    if (current) current[current.length] = version;
+    else versions.set(name, [version]);
   });
   return Object.fromEntries(versions);
 };
@@ -196,43 +196,43 @@ export const updateGitHubActionsUsesLine = (
   versionLabels: Record<string, string> | BranchLabelLookup = {},
   resolvedDependencyVersions?: ResolvedDependencyVersions,
 ): string => {
-  const match = line.match(GITHUB_ACTIONS_PATTERNS.USES_LINE);
-  if (!match) return line;
+  const action = readUsesLine(line);
+  if (!action) return line;
+  const { name, version: current, ref, match } = action;
+  const resolved = resolvedDependencyVersions?.[name]?.[current];
+  const version = resolved || dependencies[name];
+  if (!canUpdateRef(current, version)) return line;
 
-  const name = match[3];
-  if (!isExternalAction(name)) return line;
+  const label = targetLabelFor(versionLabels, { name, version, ref }, dependencies[name]);
+  const suffix = actionComment(action, version, resolved, label);
+  return `${match[1]}${match[2]}${name}@${version}${match[5]}${suffix}`;
+};
 
-  const currentVersion = match[4];
-  const resolvedVersion = resolvedDependencyVersions?.[name]?.[currentVersion];
-  const version = resolvedVersion || dependencies[name];
-  if (!version) return line;
-  if (version === currentVersion) return line;
+const canUpdateRef = (current: string, version: string): boolean => {
+  if (!version) return false;
+  if (version === current) return false;
+  if (isShaPinnedRef(current)) return isShaPinnedRef(version);
+  return true;
+};
 
-  const isCurrentSha = isShaPinnedRef(currentVersion);
-  const isTargetSha = isShaPinnedRef(version);
-  const shouldPreserveCurrentSha = isCurrentSha && !isTargetSha;
-  if (shouldPreserveCurrentSha) return line;
-
-  const suffix = match[6];
-  const ref = trackingRefForLine(currentVersion, suffix);
-  const targetLabel = targetLabelFor(versionLabels, { name, version, ref }, dependencies[name]);
-  const releaseLabel = resolvedVersionLabels.get(versionLabelKey(name, version));
-  const hasVerifiedRef = ref && verifiedTrackingRefs.has(`${name}@${ref}`);
-  const trackingLabel = resolvedVersion && hasVerifiedRef ? ref : undefined;
-  const label = trackingLabel || targetLabel || releaseLabel;
-  const staleTrackingLabel = isCurrentSha && hasVerifiedRef && ref !== label;
-  const updatedSuffix = staleTrackingLabel
-    ? explicitPinComment(suffix, label)
-    : updateVersionComment(suffix, label);
-  const updatedLine = `${match[1]}${match[2]}${name}@${version}${match[5]}${updatedSuffix}`;
-  return updatedLine;
+const actionComment = (
+  { name, ref, version: current, match }: GitHubActionRef & { match: RegExpMatchArray },
+  version: string,
+  resolved?: string,
+  targetLabel?: string,
+): string => {
+  const verified = ref && verifiedTrackingRefs.has(`${name}@${ref}`);
+  const tracked = resolved && verified;
+  const release = resolvedVersionLabels.get(versionLabelKey(name, version));
+  const label = tracked ? ref : targetLabel || release;
+  const stale = isShaPinnedRef(current) && verified && ref !== label;
+  if (stale) return explicitPinComment(match[6], label);
+  return updateVersionComment(match[6], label);
 };
 
 export const parseManifest = (filePath: string, content: string): DependencyManifest => {
   const actionRefs = content.split("\n").map(readUsesLine);
-  const externalRefs = actionRefs.filter(
-    (actionRef): actionRef is GitHubActionRef => actionRef !== null,
-  );
+  const externalRefs = actionRefs.filter((action) => action !== null);
   const entries = externalRefs.map(({ name, version }) => [name, version]);
   const dependencies = Object.fromEntries(entries);
   const dependencyVersions = collectDependencyVersions(externalRefs);

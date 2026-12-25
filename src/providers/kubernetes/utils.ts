@@ -1,5 +1,5 @@
-import type { DependencyManifest } from "../types";
-import { appendDependencyVersion, emptyInfraManifest, readYamlImageLine } from "../infra/utils";
+import type { DependencyManifest, PackageFileContent } from "../types";
+import { imageDependency, packageFileContent, readYamlImageLine } from "../infra";
 
 export const capabilities = {
   supportsLatestResolution: false,
@@ -7,11 +7,13 @@ export const capabilities = {
   versionStrategy: "exact",
 } as const;
 
-export const parseManifest = (filePath: string, content: string): DependencyManifest => {
-  const manifest = emptyInfraManifest(filePath);
-  content.split("\n").forEach((line) => {
+export const extractPackageFile = (content: string, filePath: string): PackageFileContent => {
+  const deps = content.split("\n").flatMap((line, index) => {
     const image = readYamlImageLine(line);
-    if (image) appendDependencyVersion(manifest, image.name, image.version);
+    return image ? [imageDependency(image, index)] : [];
   });
-  return manifest;
+  return packageFileContent(filePath, deps);
 };
+
+export const parseManifest = (filePath: string, content: string): DependencyManifest =>
+  extractPackageFile(content, filePath).manifest;

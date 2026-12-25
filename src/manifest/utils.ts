@@ -1,9 +1,8 @@
 import { JAVA_PATTERNS } from "../providers/java/constants";
 import type { DependencyManifest, VersionStrategy } from "../providers/types";
-import type { Level, VersionDiff, VersionResolution } from "../types";
+import type { DepToUpdateItem, Level, VersionDiff, VersionResolution } from "../types";
 import { logger } from "../observability";
 import { rubyExpectedVersion, rubyVersionTypes, rubyWithinLevel } from "../providers/ruby/utils";
-import { DEP_SECTIONS } from "./constants";
 import { SYMBOLS } from "../dx/report/constants";
 import { formatVersionTable, formatVersionTableTitle } from "../dx/output";
 import {
@@ -17,6 +16,7 @@ import {
 import type {
   CacheEntry,
   CacheStats,
+  DependencySections,
   DependencyUpdateContext,
   ValidationResult,
   VersionDiffOptions,
@@ -104,22 +104,31 @@ export const versionCache = new ResponseCache(5);
 export const requestDeduplicator = new RequestDeduplicator();
 
 export const constructExpectedVersion = (
-  currentBumpCharacter: string,
+  prefix: string,
   targetVersion: string,
-  versionStrategy: VersionStrategy = "semver",
+  strategy: VersionStrategy = "semver",
+  explicit = constructVersionTypes(targetVersion).exactVersion !== targetVersion,
 ): string => {
-  if (versionStrategy === "ruby") return rubyExpectedVersion(currentBumpCharacter, targetVersion);
-  const target = constructVersionTypes(targetVersion);
-  if (isExplicitTargetSpec(targetVersion)) return target.bumpVersion;
-  return `${currentBumpCharacter}${target.exactVersion}`;
+  if (strategy === "ruby") return rubyExpectedVersion(prefix, targetVersion);
+  if (explicit) return targetVersion;
+  return prefix + targetVersion;
 };
 
-export const isExplicitTargetSpec = (
-  version: string,
-  strategy: VersionStrategy = "semver",
-): boolean => {
-  const { bumpVersion, exactVersion } = constructVersionTypes(version, strategy);
-  return bumpVersion !== exactVersion;
+export const compareVersions = (
+  currentVersion: string,
+  latestVersion: string,
+  strategy: VersionStrategy,
+) => {
+  const current = constructVersionTypes(currentVersion, strategy);
+  const target = constructVersionTypes(latestVersion, strategy);
+  const explicit = target.bumpVersion !== target.exactVersion;
+  const { bumpCharacter, bumpVersion: actual, exactVersion: from } = current;
+  const { exactVersion: exact } = target;
+  const expected = constructExpectedVersion(bumpCharacter, latestVersion, strategy, explicit);
+  let changed = from !== exact;
+  if (explicit) changed = actual !== latestVersion;
+  if (strategy === "ruby") changed = expected !== actual;
+  return { actual, from, exact, expected, changed };
 };
 
 export const constructVersionTypes = (
@@ -159,20 +168,22 @@ export const isWithinLevel = (
   if (versionStrategy === "exact") return true;
   if (level === "major") return true;
   if (versionStrategy === "ruby") return rubyWithinLevel(current, latest, level);
+  if (versionStrategy === "java") return javaWithinLevel(current, latest, level);
 
-  if (versionStrategy === "java") {
-    const from = JAVA_PATTERNS.RELEASE_PREFIX.exec(current)?.[0];
-    const to = JAVA_PATTERNS.RELEASE_PREFIX.exec(latest)?.[0];
-    const numeric = from && to;
-    if (!numeric) return false;
-    return isWithinLevel(from, to, level);
-  }
   const [currentMajor, currentMinor] = parseSemver(current);
   const [latestMajor, latestMinor] = parseSemver(latest);
   const sameMajor = currentMajor === latestMajor;
   const sameMinor = currentMinor === latestMinor;
   if (level === "minor") return sameMajor;
   return sameMajor && sameMinor;
+};
+
+const javaWithinLevel = (current: string, latest: string, level: Level): boolean => {
+  const from = JAVA_PATTERNS.RELEASE_PREFIX.exec(current)?.[0];
+  const to = JAVA_PATTERNS.RELEASE_PREFIX.exec(latest)?.[0];
+  const numeric = from && to;
+  if (!numeric) return false;
+  return isWithinLevel(from, to, level);
 };
 
 export const parseSemver = (version: string): [number, number, number] => {
@@ -211,34 +222,30 @@ export const collectDiffsFromManifests = (
 
 export const buildVersionDiff = (
   versionMap: Record<string, string>,
-  packageJson: Pick<
-    DependencyManifest,
-    | "dependencies"
-    | "dependencyVersions"
-    | "resolvedDependencyVersions"
-    | "devDependencies"
-    | "peerDependencies"
-    | "optionalDependencies"
-  > & { path?: string; versionStrategy?: VersionStrategy },
+  packageJson: DependencySections & { path?: string; versionStrategy?: VersionStrategy },
   codependencies: string[],
   options: VersionDiffOptions,
 ): VersionDiff[] => {
-  const {
-    permissive,
-    level = "major",
-    versionStrategy = packageJson.versionStrategy || "semver",
-  } = options;
-  const context = { codependencies, permissive, level, versionStrategy };
-  return extractAllDeps(packageJson)
-    .filter(([pkgName]) => versionMap[pkgName] !== undefined)
-    .flatMap(([pkgName, currentVersion]) =>
-      versionDiffsForDependency(
-        packageJson,
-        pkgName,
-        { current: currentVersion, latest: versionMap[pkgName] },
-        context,
-      ),
-    );
+  const { versionStrategy = packageJson.versionStrategy } = options;
+  const diffs: VersionDiff[] = [];
+  const policy = { ...options, versionStrategy, pinned: new Set(codependencies), diffs };
+  compareManifest(packageJson, versionMap, policy);
+  return diffs;
+};
+
+export const compareManifest = (
+  manifest: DependencySections,
+  targets: Record<string, string>,
+  options: VersionDiffOptions & { pinned: ReadonlySet<string>; diffs?: VersionDiff[] },
+) => {
+  const { level = "major", versionStrategy = "semver" } = options;
+  const context = { ...options, targets, level, versionStrategy };
+  return {
+    depList: compareSection(manifest.dependencies, manifest, context),
+    devDepList: compareSection(manifest.devDependencies, manifest, context),
+    peerDepList: compareSection(manifest.peerDependencies, manifest, context),
+    optionalDepList: compareSection(manifest.optionalDependencies, manifest, context),
+  };
 };
 
 export const deduplicateVersionDiffs = (
@@ -272,108 +279,98 @@ const stripVersionPrefix = (version: string): string => {
   return version.startsWith("v") ? version.slice(1) : version;
 };
 
-const extractAllDeps = (
-  packageJson: Pick<
-    DependencyManifest,
-    "dependencies" | "devDependencies" | "peerDependencies" | "optionalDependencies"
-  >,
-): [string, string][] =>
-  DEP_SECTIONS.flatMap((section) => extractDepsFromSection(packageJson, section));
-
-const extractDepsFromSection = (
-  packageJson: Pick<
-    DependencyManifest,
-    "dependencies" | "devDependencies" | "peerDependencies" | "optionalDependencies"
-  > & { versionStrategy?: VersionStrategy },
-  section: keyof Pick<
-    DependencyManifest,
-    "dependencies" | "devDependencies" | "peerDependencies" | "optionalDependencies"
-  >,
-): [string, string][] => {
-  const deps = packageJson[section];
-  if (!deps) return [];
-  return Object.entries(deps);
-};
-
-const versionDiffsForDependency = (
-  packageJson: Pick<DependencyManifest, "dependencyVersions" | "resolvedDependencyVersions">,
-  packageName: string,
-  versions: { current: string; latest: string },
+const compareSection = (
+  dependencies: Record<string, string> | undefined,
+  manifest: DependencySections,
   context: DependencyUpdateContext,
-): VersionDiff[] => {
-  const { current: currentVersion, latest: latestVersion } = versions;
-  const resolvedDiffs = resolvedVersionDiffs(packageJson, packageName, context);
-  if (resolvedDiffs.length > 0) return resolvedDiffs;
-
-  const comparedVersion = versionForComparison(
-    packageJson,
-    packageName,
-    currentVersion,
-    latestVersion,
-  );
-  return [toVersionDiff(packageName, comparedVersion, latestVersion, context)];
+): DepToUpdateItem[] => {
+  if (!dependencies) return [];
+  const resolved = manifest.resolvedDependencyVersions;
+  const byName = new Map<string, DepToUpdateItem[]>();
+  const updates: DepToUpdateItem[] = [];
+  Object.entries(dependencies).forEach(([name, version]) => {
+    const target = context.targets[name];
+    const perVersion = resolved && Object.hasOwn(resolved, name);
+    if (perVersion) {
+      const entries = Object.entries(resolved[name]);
+      byName.set(name, compareResolved(name, entries, context));
+      if (entries.length) return;
+    }
+    if (target === undefined) return;
+    const versions = manifest.dependencyVersions?.[name];
+    const { current, preview } = recordedVersions(versions, version, target);
+    const update = compareDependency(name, { current, preview, latest: target }, context);
+    if (perVersion) return;
+    if (update) updates[updates.length] = update;
+  });
+  if (!resolved) return updates;
+  if (!byName.size) return updates;
+  const changes = Object.keys(resolved).flatMap((name) => byName.get(name) ?? []);
+  return updates.concat(changes);
 };
 
-const versionForComparison = (
-  packageJson: Pick<DependencyManifest, "dependencyVersions">,
-  packageName: string,
-  currentVersion: string,
-  latestVersion: string,
-): string => {
-  const versions = packageJson.dependencyVersions?.[packageName] || [];
-  return versions.reduce((comparedVersion, version) => {
-    if (comparedVersion !== currentVersion) return comparedVersion;
-    const isDifferentVersion = version !== latestVersion;
-    return isDifferentVersion ? version : currentVersion;
-  }, currentVersion);
-};
-
-const resolvedVersionDiffs = (
-  packageJson: Pick<DependencyManifest, "resolvedDependencyVersions">,
-  packageName: string,
+const compareResolved = (
+  name: string,
+  entries: [string, string][],
   context: DependencyUpdateContext,
-): VersionDiff[] => {
-  const resolvedVersions = packageJson.resolvedDependencyVersions?.[packageName];
-  if (!resolvedVersions) return [];
+) =>
+  entries.flatMap(([current, latest]) => {
+    const update = compareDependency(name, { current, latest, preview: current }, context);
+    return update ?? [];
+  });
 
-  return Object.entries(resolvedVersions).map(([currentVersion, latestVersion]) =>
-    toVersionDiff(packageName, currentVersion, latestVersion, context),
-  );
-};
-
-const toVersionDiff = (
-  pkgName: string,
-  currentVersion: string,
-  latestVersion: string,
-  context: DependencyUpdateContext,
-): VersionDiff => {
-  const { codependencies, permissive, level, versionStrategy } = context;
-  const currentVersionTypes = constructVersionTypes(currentVersion, versionStrategy);
-  const latestVersionTypes = constructVersionTypes(latestVersion, versionStrategy);
-  const withinLevel = isWithinLevel(currentVersion, latestVersion, level, versionStrategy);
-  let isDifferent = currentVersionTypes.exactVersion !== latestVersionTypes.exactVersion;
-  if (isExplicitTargetSpec(latestVersion, versionStrategy)) {
-    isDifferent = latestVersion !== currentVersion;
+const recordedVersions = (versions: readonly string[] = [], version: string, target: string) => {
+  let current: string | undefined;
+  let preview = version;
+  for (const value of versions) {
+    if (value === target) continue;
+    current ??= value;
+    if (value === version) continue;
+    preview = value;
+    break;
   }
-  const isPinned = codependencies.includes(pkgName);
-  const installed = constructExpectedVersion(
-    currentVersionTypes.bumpCharacter,
-    latestVersion,
-    versionStrategy,
-  );
-  if (versionStrategy === "ruby") isDifferent = installed !== currentVersionTypes.bumpVersion;
-  const isPermissiveUpdate = !isPinned && isDifferent && withinLevel;
-  const isStandardUpdate = isPinned && isDifferent && withinLevel;
-  const willUpdate = permissive ? isPermissiveUpdate : isStandardUpdate;
+  return { current: current ?? version, preview };
+};
 
-  return {
-    package: pkgName,
-    current: currentVersion,
-    latest: latestVersion,
-    installed,
-    isPinned,
-    willUpdate,
-  };
+const compareDependency = (
+  name: string,
+  { current, latest, preview }: { current: string; latest: string; preview: string },
+  context: DependencyUpdateContext,
+): DepToUpdateItem | undefined => {
+  const { level, versionStrategy, permissive, pinned, diffs } = context;
+  const excluded = permissive && pinned.has(name);
+  const skip = !diffs && excluded;
+  if (skip) return undefined;
+  const result = compareVersions(current, latest, versionStrategy);
+  const { actual, from, exact, expected } = result;
+  const allowed = isWithinLevel(from, exact, level, versionStrategy);
+  const pair = { name, current: preview, latest };
+  recordDiff(context, pair, { current, result, allowed });
+  const update = latest && result.changed && allowed && !excluded;
+  return update ? { name, actual, exact, expected } : undefined;
+};
+
+const recordDiff = (
+  context: DependencyUpdateContext,
+  { name, current, latest }: { name: string; current: string; latest: string },
+  comparison: { current: string; result: ReturnType<typeof compareVersions>; allowed: boolean },
+): void => {
+  const { pinned, permissive, diffs, level, versionStrategy, targets } = context;
+  if (!diffs) return;
+  if (targets[name] === undefined) return;
+  const isPinned = pinned.has(name);
+  const selected = permissive !== isPinned;
+  const result =
+    current === comparison.current
+      ? comparison.result
+      : compareVersions(current, latest, versionStrategy);
+  const same = current === comparison.result.from && latest === comparison.result.exact;
+  const allowed = same
+    ? comparison.allowed
+    : isWithinLevel(current, latest, level, versionStrategy);
+  const willUpdate = selected && result.changed && allowed;
+  const { expected: installed } = result;
+  diffs[diffs.length] = { package: name, current, latest, installed, isPinned, willUpdate };
 };
 
 const resolvedPackageNames = (

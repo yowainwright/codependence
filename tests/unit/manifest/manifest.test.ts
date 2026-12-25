@@ -9,7 +9,7 @@ import {
 import fs from "node:fs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "node:os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { logger } from "../../../src/observability";
 import { DockerProvider } from "../../../src/providers/docker";
 import { GitHubActionsProvider } from "../../../src/providers/github-actions";
@@ -1757,6 +1757,87 @@ test("checkFiles => resolves multiple current Docker tags independently", async 
     latestVersionSpy.mock.restore();
     rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+const chartImageConflicts = [
+  {
+    file: "values.yaml",
+    image: "image:\n  repository: redis\n  tag: 7.2.4\n",
+    conflict: /Ambiguous dependency "redis".*Chart\.yaml:6.*values\.yaml:3/,
+  },
+  {
+    file: "k8s/deployment.yaml",
+    image: "containers:\n  - name: cache\n    image: redis:7.2.4\n",
+    conflict: /Ambiguous dependency "redis".*Chart\.yaml:6.*deployment\.yaml:3/,
+  },
+];
+
+chartImageConflicts.forEach(({ file, image, conflict }) => {
+  test(`checkFiles rejects a pin shared by a Helm chart and ${file} before writing`, async () => {
+    const rootDir = createTestDirectory();
+    const files = ["Chart.yaml", file];
+    const chart = join(rootDir, files[0]);
+    const imagePath = join(rootDir, file);
+    mkdirSync(dirname(imagePath), { recursive: true });
+    writeFileSync(chart, checkFilesUpdatesHelmChartDependencyPinsExpected);
+    writeFileSync(imagePath, image);
+    const codependencies = [{ redis: "20.7.0" }];
+    const options = { rootDir, files, codependencies, update: true, silent: true };
+    await assert.rejects(checkFiles({ ...options, dryRun: true }), conflict);
+    await assert.rejects(checkFiles(options), conflict);
+    assert.equal(readFileSync(chart, "utf8"), checkFilesUpdatesHelmChartDependencyPinsExpected);
+    assert.equal(readFileSync(imagePath, "utf8"), image);
+  });
+});
+
+test("only a selected chart name must be unambiguous across repositories", async () => {
+  const rootDir = createTestDirectory();
+  const chart = join(rootDir, "Chart.yaml");
+  const content =
+    checkFilesUpdatesHelmChartDependencyPinsExpected +
+    "  - name: redis\n    version: 1.0.0\n    repository: https://example.com/charts\n" +
+    "  - name: api\n    version: 3.0.0\n    repository: https://example.com/charts\n";
+  writeFileSync(chart, content);
+  const options = { rootDir, files: ["Chart.yaml"], update: true, silent: true };
+  const conflict = checkFiles({ ...options, codependencies: [{ redis: "1.0.0" }] });
+  await assert.rejects(conflict, /Ambiguous dependency "redis".*Chart.yaml:6.*Chart.yaml:9/);
+  assert.equal(readFileSync(chart, "utf8"), content);
+  await checkFiles({ ...options, codependencies: [{ api: "3.0.1" }] });
+  assert.equal(readFileSync(chart, "utf8"), content.replace("3.0.0", "3.0.1"));
+});
+
+test("a chart pin matching the last occurrence still updates earlier ones from the same repository", async () => {
+  const rootDir = createTestDirectory();
+  const chart = join(rootDir, "Chart.yaml");
+  const content =
+    checkFilesUpdatesHelmChartDependencyPinsExpected +
+    "  - name: redis\n    alias: cache\n    version: 20.7.0\n    repository: https://charts.bitnami.com/bitnami\n";
+  writeFileSync(chart, content);
+  const codependencies = [{ redis: "20.7.0" }];
+  const options = { rootDir, codependencies, files: ["Chart.yaml"], silent: true, format: "json" };
+  const preview = await checkFiles({ ...options, dryRun: true });
+  assert.ok(preview.some((diff) => diff.current === "20.6.3" && diff.willUpdate));
+  assert.equal(readFileSync(chart, "utf8"), content);
+  await checkFiles({ ...options, update: true });
+  assert.equal(readFileSync(chart, "utf8"), content.replace("20.6.3", "20.7.0"));
+});
+
+test("Helm applies the update level to each version of the selected chart", async () => {
+  const rootDir = createTestDirectory();
+  const chart = join(rootDir, "Chart.yaml");
+  const content =
+    checkFilesUpdatesHelmChartDependencyPinsExpected +
+    "  - name: redis\n    alias: old\n    version: 19.0.0\n    repository: https://charts.bitnami.com/bitnami\n";
+  writeFileSync(chart, content);
+  await checkFiles({
+    rootDir,
+    files: ["Chart.yaml"],
+    codependencies: [{ redis: "20.6.4" }],
+    level: "patch",
+    update: true,
+    silent: true,
+  });
+  assert.equal(readFileSync(chart, "utf8"), content.replace("20.6.3", "20.6.4"));
 });
 
 test("checkFiles => updates Helm chart dependency pins", async () => {

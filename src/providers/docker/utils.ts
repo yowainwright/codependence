@@ -102,39 +102,32 @@ export const ghcrEnvironmentCredentials = (): DockerRegistryCredentials => {
   return environmentCredentials("GITHUB_ACTOR", "GITHUB_TOKEN");
 };
 
-const dockerHubImage = (displayName: string, name: string): DockerRegistryImage => {
-  const repository = name.includes("/") ? name : `${DOCKER_HUB_LIBRARY}/${name}`;
-  return {
-    displayName,
-    host: DOCKER_HUB_HOST,
-    name: repository,
-    registry: "docker-hub",
-  };
-};
-
-const ghcrImage = (displayName: string, name: string): DockerRegistryImage => ({
-  displayName,
-  host: GHCR_HOST,
-  name,
-  registry: "ghcr",
-});
-
 const isRegistryHost = (value: string): boolean => /[.:]/.test(value) || value === "localhost";
 
-export const resolveRegistryImage = (packageName: string): DockerRegistryImage => {
+export const dockerImageSource = (
+  packageName: string,
+): Pick<DockerRegistryImage, "host" | "name"> => {
   const [first, ...remaining] = packageName.split("/");
+  const repository = remaining.join("/");
   const hasRepository = remaining.length > 0;
-  const isGhcrImage = first === GHCR_HOST && hasRepository;
-  if (isGhcrImage) return ghcrImage(packageName, remaining.join("/"));
-  const isDockerHubImage = DOCKER_HUB_NAMES.has(first) && hasRepository;
-  if (isDockerHubImage) {
-    return dockerHubImage(packageName, remaining.join("/"));
-  }
-  if (isRegistryHost(first)) {
+  const isDockerHub = hasRepository && DOCKER_HUB_NAMES.has(first);
+  const explicitHost = hasRepository && !isDockerHub && isRegistryHost(first);
+  if (explicitHost) return { host: first, name: repository };
+  const path = isDockerHub ? repository : packageName;
+  const name = path.includes("/") ? path : `${DOCKER_HUB_LIBRARY}/${path}`;
+  return { host: DOCKER_HUB_HOST, name };
+};
+
+export const resolveRegistryImage = (packageName: string): DockerRegistryImage => {
+  const { host, name } = dockerImageSource(packageName);
+  const bareHost = !packageName.includes("/") && isRegistryHost(packageName);
+  const supported = host === DOCKER_HUB_HOST || host === GHCR_HOST;
+  const unsupported = bareHost || !name || !supported;
+  if (unsupported) {
     throw new Error(`Unsupported Docker registry for ${packageName}; use Docker Hub or GHCR`);
   }
-
-  return dockerHubImage(packageName, packageName);
+  const registry = host === GHCR_HOST ? "ghcr" : "docker-hub";
+  return { displayName: packageName, host, name, registry };
 };
 
 const encodedRepository = (name: string): string =>
@@ -392,14 +385,13 @@ const appendDependencyVersion = (manifest: DependencyManifest, image: DockerImag
   manifest.dependencies[image.name] = image.version;
 };
 
-const resolveDockerVersion = (version: string, args: DockerArguments): string | null => {
-  if (!hasDockerVariable(version)) return version;
-
-  const reference = dockerArgumentReference(version);
+const resolveDockerArgument = (image: DockerImage, args: DockerArguments) => {
+  const reference = dockerArgumentReference(image.version);
   if (!reference) return null;
-
-  const argumentValue = args[reference.name];
-  return argumentValue ? `${reference.prefix}${argumentValue}${reference.suffix}` : null;
+  const value = args[reference.name];
+  if (!value) return null;
+  const version = `${reference.prefix}${value}${reference.suffix}`;
+  return { name: image.name, version, reference };
 };
 
 const argumentValueForVersion = (
@@ -415,19 +407,14 @@ const argumentValueForVersion = (
   return version.slice(reference.prefix.length, suffixStart) || null;
 };
 
-const readDockerFromLine = (line: string, args: DockerArguments): DockerImage | null => {
+const readDockerFromLine = (line: string) => {
   const match = line.match(DOCKER_PATTERNS.FROM_LINE);
   if (!match) return null;
   if (match[3].trimStart().startsWith("@")) return null;
-
-  const imageSpec = splitDockerImage(match[2]);
-  if (hasDockerVariable(imageSpec.name)) return null;
-  if (isScratchImage(imageSpec)) return null;
-
-  const version = resolveDockerVersion(imageSpec.version, args);
-  if (!version) return null;
-
-  return { name: imageSpec.name, version };
+  const image = splitDockerImage(match[2]);
+  if (hasDockerVariable(image.name)) return null;
+  if (isScratchImage(image)) return null;
+  return { image, match };
 };
 
 export const readDockerArguments = (lines: string[]): DockerArguments =>
@@ -450,25 +437,11 @@ const requestedArgumentUpdate = (
   dependencies: Record<string, string>,
   resolvedDependencyVersions?: ResolvedDependencyVersions,
 ): readonly [string, string] | null => {
-  const match = line.match(DOCKER_PATTERNS.FROM_LINE);
-  const isDigestReference = match?.[3].trimStart().startsWith("@");
-  const hasUnsupportedReference = !match || isDigestReference;
-  if (hasUnsupportedReference) return null;
-
-  const imageSpec = splitDockerImage(match[2]);
-  const isUnsupportedImage = hasDockerVariable(imageSpec.name) || isScratchImage(imageSpec);
-  if (isUnsupportedImage) return null;
-
-  const reference = dockerArgumentReference(imageSpec.version);
-  if (!reference) return null;
-
-  const argumentDefault = args[reference.name];
-  const currentVersion = resolveDockerVersion(imageSpec.version, args);
-  const hasArgumentVersion = Boolean(argumentDefault && currentVersion);
-  if (!hasArgumentVersion) return null;
-  if (!currentVersion) return null;
-
-  const image = { name: imageSpec.name, version: currentVersion };
+  const from = readDockerFromLine(line);
+  if (!from) return null;
+  const image = resolveDockerArgument(from.image, args);
+  if (!image) return null;
+  const { reference } = image;
   const version = targetVersionFor(image, dependencies, resolvedDependencyVersions);
   if (!version) return null;
 
@@ -514,20 +487,14 @@ export const updateDockerFromLine = (
   dependencies: Record<string, string>,
   resolvedDependencyVersions?: ResolvedDependencyVersions,
 ): string => {
-  const match = line.match(DOCKER_PATTERNS.FROM_LINE);
-  if (!match) return line;
-  if (hasDockerVariable(match[2])) return line;
-  if (match[3].trimStart().startsWith("@")) return line;
-
-  const imageSpec = splitDockerImage(match[2]);
-  if (isScratchImage(imageSpec)) return line;
-
-  const version = targetVersionFor(imageSpec, dependencies, resolvedDependencyVersions);
+  const from = readDockerFromLine(line);
+  if (!from) return line;
+  const { image, match } = from;
+  if (hasDockerVariable(image.version)) return line;
+  const version = targetVersionFor(image, dependencies, resolvedDependencyVersions);
   if (!version) return line;
 
-  const updatedImage = `${imageSpec.name}:${version}`;
-  const updatedLine = `${match[1]}${updatedImage}${match[3]}`;
-  return updatedLine;
+  return `${match[1]}${image.name}:${version}${match[3]}`;
 };
 
 export const parseManifest = (filePath: string, content: string): DependencyManifest => {
@@ -538,10 +505,12 @@ export const parseManifest = (filePath: string, content: string): DependencyMani
     const argument = readDockerArgument(line);
     if (argument) args[argument.name] = argument.value;
 
-    const imageSpec = readDockerFromLine(line, args);
-    if (!imageSpec) return;
-
-    appendDependencyVersion(manifest, imageSpec);
+    const from = readDockerFromLine(line);
+    if (!from) return;
+    const image = hasDockerVariable(from.image.version)
+      ? resolveDockerArgument(from.image, args)
+      : from.image;
+    if (image?.version) appendDependencyVersion(manifest, image);
   });
 
   return manifest;

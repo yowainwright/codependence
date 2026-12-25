@@ -10,6 +10,8 @@ import {
   JavaProvider,
   KubernetesProvider,
   KustomizeProvider,
+  isKubernetesManifest,
+  languageForManifestName,
   LANGUAGES,
   MANIFEST_FILES,
   NODE_PACKAGE_MANAGERS,
@@ -33,22 +35,21 @@ import type {
   VersionStrategy,
 } from "../providers/types";
 import {
-  buildVersionDiff,
-  collectDiffsFromManifests,
-  constructExpectedVersion,
-  constructVersionTypes,
+  deduplicateVersionDiffs,
+  compareManifest,
   displayVersionDiffs,
-  isExplicitTargetSpec,
   isWithinLevel,
   validatePackageName,
   versionKey,
 } from "./utils";
 import { exec } from "../utils/process";
 import { readJavaTarget } from "../providers/java";
+import { assertUnambiguousPins } from "../providers/infra";
 import { rubyLockfilePath } from "../providers/ruby/utils";
 import { getPathInfo, glob } from "../utils/fs";
 import { logger } from "../observability";
 import { Prompt } from "../dx";
+import { canPrompt } from "../dx/utils";
 import { versionCache, requestDeduplicator } from "./utils";
 import { formatVersionTable, formatVersionTableTitle } from "../dx/output";
 import { formatEnhancedError } from "../dx/report";
@@ -63,13 +64,10 @@ import {
   VERSION_RESOLUTION_CONCURRENCY,
 } from "./constants";
 import type {
-  CheckLoadedManifestsOptions,
   DependencySection,
   DependencySections,
-  DependencyUpdateContext,
   LoadedManifest,
-  MatchedFileOptions,
-  PackageNormalizer,
+  ManifestChanges,
   PreciseModeOptions,
   ProviderResolution,
   VersionResolver,
@@ -79,7 +77,6 @@ import type {
   FileCheckContext,
   FileCheckSelection,
   FileCheckVersions,
-  FileCheckPreview,
   ConstructVersionMapOptions,
   ManifestCheckOptions,
 } from "./types";
@@ -111,12 +108,6 @@ export {
   validatePackageName,
   versionCache,
 } from "./utils";
-const CIRCLECI_MANIFESTS = new Set([
-  MANIFEST_FILES.CIRCLECI_CONFIG_YML,
-  MANIFEST_FILES.CIRCLECI_CONFIG_YAML,
-]);
-
-const KUBERNETES_DIRECTORIES = new Set(["k8s", "kubernetes", "manifests"]);
 
 export const resolveObjectDep = (dep: Record<string, string>): Record<string, string> | null => {
   const hasOneKey = Object.keys(dep).length === 1;
@@ -200,12 +191,8 @@ export const constructPermissiveDepsToUpdateList = (
   versionMap: Record<string, string> = {},
   options: UpdateVersionOptions = {},
 ): Array<DepToUpdateItem> => {
-  const { level = "major", versionStrategy = "semver" } = options;
-  if (!Object.keys(dep).length) return [];
-
-  const unpinnedEntries = Object.entries(dep).filter(([name]) => !codependencies.includes(name));
-  const unpinnedDependencies = Object.fromEntries(unpinnedEntries);
-  return constructDepsToUpdateList(unpinnedDependencies, versionMap, level, versionStrategy);
+  const policy = { ...options, permissive: true };
+  return buildUpdateLists(versionMap, { dependencies: dep }, policy, codependencies).depList;
 };
 
 export const constructDepsToUpdateList = (
@@ -214,29 +201,8 @@ export const constructDepsToUpdateList = (
   level: Level = "major",
   versionStrategy: VersionStrategy = "semver",
 ): Array<DepToUpdateItem> => {
-  if (!Object.keys(dep).length) return [];
-
-  const normalizedDependencies = Object.entries(dep).map(([name, version]) => {
-    const { exactVersion, bumpCharacter, bumpVersion } = constructVersionTypes(
-      version,
-      versionStrategy,
-    );
-    return { name, exactVersion, bumpCharacter, bumpVersion };
-  });
-  const updatableDependencies = normalizedDependencies.filter(
-    ({ name, bumpVersion, exactVersion }) =>
-      isUpdatableDep(name, { currentVersion: bumpVersion, exactVersion }, versionMap, {
-        level,
-        versionStrategy,
-      }),
-  );
-
-  return updatableDependencies.map(({ name, bumpVersion, bumpCharacter }) => ({
-    name,
-    actual: bumpVersion,
-    exact: constructVersionTypes(versionMap[name], versionStrategy).exactVersion,
-    expected: constructExpectedVersion(bumpCharacter, versionMap[name], versionStrategy),
-  }));
+  const policy = { level, versionStrategy };
+  return buildUpdateLists(versionMap, { dependencies: dep }, policy).depList;
 };
 
 export const constructJson = <T extends DependencySections>(
@@ -284,15 +250,10 @@ export const buildUpdateLists = <T extends DependencySections>(
   options: ManifestCheckOptions,
   codependencies?: Array<string>,
 ): DepsToUpdate => {
-  const { dependencies, devDependencies, peerDependencies, optionalDependencies } = json;
-  const sectionOptions = { ...options, codependencies: codependencies || [] };
-
-  return {
-    depList: buildSectionUpdateList(dependencies, json, versionMap, sectionOptions),
-    devDepList: buildSectionUpdateList(devDependencies, json, versionMap, sectionOptions),
-    peerDepList: buildSectionUpdateList(peerDependencies, json, versionMap, sectionOptions),
-    optionalDepList: buildSectionUpdateList(optionalDependencies, json, versionMap, sectionOptions),
-  };
+  const permissive = Boolean(options.permissive);
+  const pinned = new Set(codependencies);
+  const policy = { ...options, permissive, pinned };
+  return compareManifest(json, versionMap, policy);
 };
 
 export const filterSelectedDeps = (
@@ -324,14 +285,19 @@ export const checkFiles = async (options: CheckFiles): Promise<VersionDiff[] | v
   try {
     const context = prepareFileCheck(options);
     const versions = await resolveFileCheckVersions(context);
-    const preview = previewFileCheck(context, versions);
     const shouldUpdate = context.options.update && !context.options.dryRun;
-    const selection = preview.isInteractiveUpdate
-      ? await applyInteractiveSelection(preview.allDiffs, versions, context.versionResolver)
+    const interactive = shouldUpdate && context.options.interactive && !context.options.isTesting;
+    const preview = previewFileCheck(context, versions, shouldUpdate, interactive);
+    const selection = interactive
+      ? await applyInteractiveSelection(preview.diffs, versions, context.versionResolver)
       : { ...versions, shouldUpdate };
-    const confirmedSelection = await confirmMajorUpdates(context, selection);
-    await applyFileCheck(context, preview, confirmedSelection);
-    return preview.allDiffs;
+    const confirmed = await confirmMajorUpdates(context, selection, preview.candidates);
+    const files =
+      confirmed.versionMap === versions.versionMap
+        ? preview.files
+        : preview.files.map((file) => selectChanges(file, confirmed));
+    await applyFileCheck(files, context.options, confirmed.shouldUpdate, preview.displayed);
+    return preview.diffs;
   } catch (err) {
     if (options.debug) logger.debug((err as string).toString());
     throw err;
@@ -393,30 +359,17 @@ const handleVersionMapError = (
   options: ConstructVersionMapOptions,
 ): Record<string, string> => {
   const { debug, isTesting, language } = options;
-  if (debug) {
-    logger.debug((err as Error).message || (err as string).toString());
-  }
+  if (debug) logger.debug((err as Error).message || String(err));
 
-  const errorMessage = err instanceof Error ? err.message : "";
-  const isNetworkError = /ENOTFOUND|ETIMEDOUT|EAI_AGAIN/.test(errorMessage);
-  const isValidationError = /Invalid package/.test(errorMessage);
-  const isDockerResolutionError = errorMessage.startsWith("Docker ");
-
-  const packageName = typeof dep === "string" ? dep : "unknown";
-
-  if (isDockerResolutionError) {
-    logger.error((err as Error).message);
-  } else if (!isValidationError) {
-    const errorContext = {
-      packageName,
-      language,
-      error: err as Error,
-      isNetworkError,
-      isValidationError: false,
-    };
-    logger.error(formatEnhancedError(errorContext));
+  const message = err instanceof Error ? err.message : "";
+  const direct = message.startsWith("Docker ") || message.includes("Invalid package");
+  if (direct) {
+    logger.error(message);
   } else {
-    logger.error((err as Error).message);
+    const packageName = typeof dep === "string" ? dep : "unknown";
+    const isNetworkError = /ENOTFOUND|ETIMEDOUT|EAI_AGAIN/.test(message);
+    const error = err as Error;
+    logger.error(formatEnhancedError({ packageName, language, error, isNetworkError }));
   }
 
   if (isTesting) return {};
@@ -474,165 +427,6 @@ const normalizeVersionResolution = async (
   return result;
 };
 
-const isUpdatableDep = (
-  name: string,
-  versions: { currentVersion: string; exactVersion: string },
-  versionMap: Record<string, string>,
-  options: Required<UpdateVersionOptions>,
-): boolean => {
-  const { currentVersion, exactVersion } = versions;
-  const { level, versionStrategy } = options;
-  const latestVersion = versionMap[name];
-  if (!latestVersion) return false;
-  const normalizedLatestVersion = constructVersionTypes(
-    latestVersion,
-    versionStrategy,
-  ).exactVersion;
-  const hasExplicitLatestSpec = isExplicitTargetSpec(latestVersion, versionStrategy);
-  let isDifferent = exactVersion !== normalizedLatestVersion;
-  if (hasExplicitLatestSpec) {
-    isDifferent = currentVersion !== latestVersion;
-  }
-  if (versionStrategy === "ruby") {
-    const expected = constructExpectedVersion(currentVersion, latestVersion, versionStrategy);
-    isDifferent = expected !== currentVersion;
-  }
-  const isAllowed = isWithinLevel(exactVersion, normalizedLatestVersion, level, versionStrategy);
-  return isDifferent && isAllowed;
-};
-
-const buildSectionUpdateList = (
-  dependencies: Record<string, string> | undefined,
-  json: DependencySections,
-  versionMap: Record<string, string>,
-  options: ManifestCheckOptions & { codependencies: string[] },
-): DepToUpdateItem[] => {
-  const {
-    codependencies,
-    level = "major",
-    permissive = false,
-    versionStrategy = "semver",
-  } = options;
-  const context = { codependencies, permissive, level, versionStrategy };
-  const unresolved = dependenciesWithoutResolvedVersions(
-    dependencies,
-    json.resolvedDependencyVersions,
-  );
-  const compared = dependenciesForComparison(unresolved, json.dependencyVersions, versionMap);
-  const standardUpdates = standardUpdatesForSection(compared, versionMap, context);
-  const resolvedUpdates = resolvedUpdatesForSection(
-    dependencies,
-    json.resolvedDependencyVersions,
-    context,
-  );
-  return standardUpdates.concat(resolvedUpdates);
-};
-
-const dependenciesForComparison = (
-  dependencies: Record<string, string> | undefined,
-  dependencyVersions: Record<string, readonly string[]> | undefined,
-  versionMap: Record<string, string>,
-): Record<string, string> | undefined => {
-  const hasComparisonData = dependencies && dependencyVersions;
-  if (!hasComparisonData) return dependencies;
-
-  const staleVersions = staleVersionMap(dependencyVersions, versionMap);
-  const entries = Object.entries(dependencies).map(([name, currentVersion]) => {
-    const comparedVersion = staleVersions.get(name) ?? currentVersion;
-    return [name, comparedVersion];
-  });
-  return Object.fromEntries(entries);
-};
-
-const staleVersionMap = (
-  dependencyVersions: Record<string, readonly string[]>,
-  versionMap: Record<string, string>,
-): Map<string, string> => {
-  const entries = Object.entries(dependencyVersions).flatMap(([name, versions]) => {
-    const staleVersion = firstDifferentVersion(versions, versionMap[name]);
-    return staleVersion ? [[name, staleVersion] as const] : [];
-  });
-  return new Map(entries);
-};
-
-const firstDifferentVersion = (
-  versions: readonly string[],
-  targetVersion: string | undefined,
-): string | undefined =>
-  versions.reduce<string | undefined>((differentVersion, version) => {
-    if (differentVersion) return differentVersion;
-    if (version !== targetVersion) return version;
-    return undefined;
-  }, undefined);
-
-const dependenciesWithoutResolvedVersions = (
-  dependencies: Record<string, string> | undefined,
-  resolvedVersions: ResolvedDependencyVersions | undefined,
-): Record<string, string> | undefined => {
-  const hasResolvedData = dependencies && resolvedVersions;
-  if (!hasResolvedData) return dependencies;
-
-  const entries = Object.entries(dependencies).filter(([name]) => !resolvedVersions[name]);
-  return Object.fromEntries(entries);
-};
-
-const resolvedUpdatesForSection = (
-  dependencies: Record<string, string> | undefined,
-  resolvedVersions: ResolvedDependencyVersions | undefined,
-  context: DependencyUpdateContext,
-): DepToUpdateItem[] => {
-  const hasResolvedData = dependencies && resolvedVersions;
-  if (!hasResolvedData) return [];
-
-  const resolvedEntries = Object.entries(resolvedVersions);
-  const matchingEntries = resolvedEntries.filter(([name]) => dependencies[name] !== undefined);
-  return matchingEntries.flatMap(([name, versions]) =>
-    resolvedUpdatesForPackage(name, versions, context),
-  );
-};
-
-const resolvedUpdatesForPackage = (
-  name: string,
-  versions: Readonly<Record<string, string>>,
-  context: DependencyUpdateContext,
-): DepToUpdateItem[] =>
-  Object.entries(versions).flatMap(([currentVersion, latestVersion]) =>
-    resolvedUpdateForVersion(name, currentVersion, latestVersion, context),
-  );
-
-const resolvedUpdateForVersion = (
-  name: string,
-  currentVersion: string,
-  latestVersion: string,
-  context: DependencyUpdateContext,
-): DepToUpdateItem[] => {
-  const { codependencies, permissive, level, versionStrategy } = context;
-  const current = { [name]: currentVersion };
-  const latest = { [name]: latestVersion };
-  if (permissive) {
-    return constructPermissiveDepsToUpdateList(current, codependencies, latest, {
-      level: level,
-      versionStrategy: versionStrategy,
-    });
-  }
-  return constructDepsToUpdateList(current, latest, level, versionStrategy);
-};
-
-const standardUpdatesForSection = (
-  dependencies: Record<string, string> | undefined,
-  versionMap: Record<string, string>,
-  context: DependencyUpdateContext,
-): DepToUpdateItem[] => {
-  const { codependencies, permissive, level, versionStrategy } = context;
-  if (permissive) {
-    return constructPermissiveDepsToUpdateList(dependencies, codependencies, versionMap, {
-      level: level,
-      versionStrategy: versionStrategy,
-    });
-  }
-  return constructDepsToUpdateList(dependencies, versionMap, level, versionStrategy);
-};
-
 const logDependencyIssueList = (list: DepToUpdateItem[]): void => {
   if (!list.length) return;
 
@@ -640,10 +434,10 @@ const logDependencyIssueList = (list: DepToUpdateItem[]): void => {
   const pluralizedIssues = issueCount > 1 ? "s" : "";
   logger.info(`Found ${issueCount} dependency issue${pluralizedIssues}`);
 
-  const rows = list.map(({ name, actual, expected }) => ({
+  const rows = list.map(({ name, actual, expected, exact }) => ({
     package: name,
     current: actual,
-    latest: constructVersionTypes(expected).exactVersion,
+    latest: exact,
     installed: expected,
     isPinned: false,
     willUpdate: true,
@@ -692,10 +486,15 @@ const promptForSelection = async (
 const confirmMajorUpdates = async (
   context: FileCheckContext,
   selection: FileCheckSelection,
+  candidates: VersionDiff[],
 ): Promise<FileCheckSelection> => {
-  if (!canConfirmMajorUpdates(context.options)) return selection;
   if (!selection.shouldUpdate) return selection;
-  const majorDiffs = pendingMajorUpdates(context, selection);
+  const strategy = context.options.language === LANGUAGES.JAVA ? "java" : "semver";
+  const majorDiffs = candidates.filter((diff) => {
+    if (!diff.willUpdate) return false;
+    if (!isSelected(selection, diff.package, diff.current)) return false;
+    return !isWithinLevel(diff.current, diff.latest, "minor", strategy);
+  });
   if (majorDiffs.length === 0) return selection;
   context.options.onBeforeOutput?.();
   if (await promptForMajorUpdates(majorDiffs)) return selection;
@@ -703,13 +502,11 @@ const confirmMajorUpdates = async (
 };
 
 const canConfirmMajorUpdates = (options: NormalizedCheckFiles): boolean => {
-  const isTerminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const isCI = Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
-  const isCliUpdate = options.isCLI && options.update && !options.dryRun;
   if (options.format !== undefined) return false;
-  const isPromptOutput = !options.silent && !options.quiet;
-  const canPrompt = isTerminal && !isCI && !options.isTesting;
-  const shouldConfirm = isCliUpdate && isPromptOutput && canPrompt;
+  const isCliUpdate = options.isCLI && options.update && !options.dryRun;
+  const visible = hasVisibleOutput(options);
+  const interactive = !options.isTesting && canPrompt();
+  const shouldConfirm = isCliUpdate && visible && interactive;
   return shouldConfirm;
 };
 
@@ -726,32 +523,32 @@ const promptForMajorUpdates = async (majorDiffs: VersionDiff[]): Promise<boolean
   }
 };
 
-const pendingMajorUpdates = (
-  context: FileCheckContext,
-  selection: FileCheckSelection,
-): VersionDiff[] => {
-  const { manifests, versionResolver, isPreciseMode, options } = context;
-  const resolutions = selectedVersionResolutions(
-    versionResolver.resolvedDependencyVersions,
-    selection,
-  );
-  const resolvedManifests = withResolvedDependencyVersions(manifests, resolutions);
-  const diffOptions = { permissive: isPreciseMode, level: options.level };
-  const allDiffs = resolvedManifests.flatMap(({ manifest, provider }) => {
-    const comparableManifest = Object.assign({}, manifest, {
-      versionStrategy: provider.capabilities.versionStrategy,
-    });
-    return buildVersionDiff(
-      selection.versionMap,
-      comparableManifest,
-      selection.depNames,
-      diffOptions,
-    );
-  });
-  const strategy = options.language === LANGUAGES.JAVA ? "java" : "semver";
-  return allDiffs.filter(
-    (diff) => diff.willUpdate && !isWithinLevel(diff.current, diff.latest, "minor", strategy),
-  );
+const isSelected = (selection: FileCheckSelection, name: string, current: string): boolean => {
+  if (selection.versionMap[name] === undefined) return false;
+  const chosen = selection.selectedVersions;
+  if (!chosen) return true;
+  if (chosen.has(name)) return true;
+  return chosen.has(versionKey(name, current));
+};
+
+const selectChanges = (file: ManifestChanges, selection: FileCheckSelection): ManifestChanges => {
+  const { versionMap } = aliasDependencies(selection, file);
+  const resolved = file.manifest.resolvedDependencyVersions;
+  const keep = ({ name, actual }: DepToUpdateItem) => {
+    if (resolved?.[name]) return isSelected(selection, name, actual);
+    return versionMap[name] !== undefined;
+  };
+  const { depList, devDepList, peerDepList, optionalDepList } = file.updates;
+  const updates = {
+    depList: depList.filter(keep),
+    devDepList: devDepList.filter(keep),
+    peerDepList: peerDepList.filter(keep),
+    optionalDepList: optionalDepList.filter(keep),
+  };
+  if (!resolved) return { ...file, updates };
+  const resolvedDependencyVersions = selectedVersionResolutions(resolved, selection);
+  const manifest = { ...file.manifest, resolvedDependencyVersions };
+  return { ...file, manifest, updates };
 };
 
 const excludeMajorUpdates = (
@@ -759,7 +556,7 @@ const excludeMajorUpdates = (
   majorDiffs: VersionDiff[],
   provider: DependencyProvider,
 ): FileCheckSelection => {
-  const normalize = getPackageNormalizer(provider);
+  const normalize = provider.normalizePackageName;
   const skippedNames = majorDiffs.map((diff) => normalize?.(diff.package) ?? diff.package);
   const skippedPackages = new Set(skippedNames);
   const entries = Object.entries(selection.versionMap).filter(([name]) => {
@@ -801,7 +598,8 @@ const resolveMatchers = (
     return matchers;
   }
 
-  return DEFAULT_FILE_MATCHERS[resolveTargetLanguage(rootDir, language)];
+  const target = resolveTargetLanguage(rootDir, language);
+  return DEFAULT_FILE_MATCHERS[target].slice();
 };
 
 const loadManifests = (
@@ -819,21 +617,14 @@ const loadManifests = (
     const language =
       options.language || inferLanguageFromFile(file) || resolveTargetLanguage(dirname(path));
     const { provider, packageManager } = createProvider(language, path, options);
+    const loaded = { file, path, language, packageManager, provider };
+    if (provider.readPackageFile) return { ...loaded, ...provider.readPackageFile(path) };
     const javaSource = sources?.get(path);
     const manifest =
       provider instanceof JavaProvider
         ? provider.readManifest(path, javaSource)
         : provider.readManifest(path);
-
-    return {
-      file,
-      path,
-      language,
-      packageManager,
-      provider,
-      manifest,
-      javaSource,
-    };
+    return { ...loaded, manifest, javaSource };
   });
 };
 
@@ -841,44 +632,21 @@ const inferLanguageFromFile = (file: string): ProviderLanguage | null => {
   const manifestName = basename(file);
   const normalizedFile = file.replaceAll("\\", "/");
   const normalizedDir = dirname(normalizedFile).replaceAll("\\", "/");
-  const isCircleCIConfig = Array.from(CIRCLECI_MANIFESTS).some((manifest) =>
+  const isCircleCIConfig = DEFAULT_FILE_MATCHERS[LANGUAGES.CIRCLECI].some((manifest) =>
     isManifestPath(normalizedFile, manifest),
   );
-  const isGithubWorkflow =
-    normalizedDir === ".github/workflows" || normalizedDir.endsWith("/.github/workflows");
-  const isKubernetesDir = Array.from(KUBERNETES_DIRECTORIES).some((dir) =>
-    isFileInNamedDirectory(normalizedDir, dir),
-  );
-  const isYamlManifest = manifestName.endsWith(".yml") || manifestName.endsWith(".yaml");
-  const isKubernetesManifest = isKubernetesDir && isYamlManifest;
+  const isGithubWorkflow = isManifestPath(normalizedDir, ".github/workflows");
 
   if (manifestName === MANIFEST_FILES.PACKAGE_JSON) return LANGUAGES.NODEJS;
   if (DEFAULT_FILE_MATCHERS[LANGUAGES.COMPOSE].includes(normalizedFile)) return LANGUAGES.COMPOSE;
-  if (manifestName === MANIFEST_FILES.GO_MOD) return LANGUAGES.GO;
-  if (manifestName === MANIFEST_FILES.CARGO_TOML) return LANGUAGES.RUST;
-  if (DEFAULT_FILE_MATCHERS[LANGUAGES.RUBY].includes(manifestName)) return LANGUAGES.RUBY;
-  if (manifestName === MANIFEST_FILES.DOCKERFILE) return LANGUAGES.DOCKER;
-  if (manifestName === MANIFEST_FILES.HELM_CHART) return LANGUAGES.HELM;
-  if (manifestName === MANIFEST_FILES.HELM_VALUES_YAML) return LANGUAGES.HELM;
-  if (manifestName === MANIFEST_FILES.HELM_VALUES_YML) return LANGUAGES.HELM;
-  if (manifestName === MANIFEST_FILES.KUSTOMIZATION_YAML) return LANGUAGES.KUSTOMIZE;
-  if (manifestName === MANIFEST_FILES.KUSTOMIZATION_YML) return LANGUAGES.KUSTOMIZE;
-  if (manifestName.endsWith(".tf")) return LANGUAGES.TERRAFORM;
+  const language = languageForManifestName(manifestName);
+  if (language) return language;
   if (isCircleCIConfig) return LANGUAGES.CIRCLECI;
-  if (isGithubWorkflow) {
-    return LANGUAGES.GITHUB_ACTIONS;
-  }
-  if (isKubernetesManifest) {
-    return LANGUAGES.KUBERNETES;
-  }
+  if (isGithubWorkflow) return LANGUAGES.GITHUB_ACTIONS;
+  if (isKubernetesManifest(normalizedFile)) return LANGUAGES.KUBERNETES;
   if (PYTHON_MANIFEST_NAMES.has(manifestName)) return LANGUAGES.PYTHON;
 
   return null;
-};
-
-const isFileInNamedDirectory = (normalizedDir: string, directoryName: string): boolean => {
-  if (normalizedDir === directoryName) return true;
-  return normalizedDir.startsWith(`${directoryName}/`);
 };
 
 const isManifestPath = (normalizedFile: string, manifestPath: string): boolean => {
@@ -911,25 +679,20 @@ const assertCustomLockfiles = (rootDir: string, lockfile: string | string[]): vo
     throw new Error(`Lockfile path must be repository-relative: ${absolutePaths.join(", ")}`);
   }
 
-  const paths = lockfiles.map((file) => resolve(rootDir, file));
-  const [outsideRoot, missing] = paths.reduce<[string[], string[]]>(
-    (groups, file) => {
-      const [outside, missingFiles] = groups;
-      const rootRelative = relative(rootDir, file);
-      const isOutsideRoot = rootRelative === ".." || rootRelative.startsWith(`..${sep}`);
-      const isMissing = !isFile(file);
-      const nextOutside = isOutsideRoot ? outside.concat(file) : outside;
-      const nextMissing = isMissing ? missingFiles.concat(file) : missingFiles;
-      return [nextOutside, nextMissing];
-    },
-    [[], []],
-  );
+  const outsideRoot: string[] = [];
+  const missing: string[] = [];
+  lockfiles.forEach((file) => {
+    const path = resolve(rootDir, file);
+    const local = relative(rootDir, path);
+    const outside = local === ".." || local.startsWith(`..${sep}`);
+    if (outside) outsideRoot[outsideRoot.length] = path;
+    else if (!isFile(path)) missing[missing.length] = path;
+  });
   if (outsideRoot.length > 0) {
     throw new Error(`Lockfile path escapes target root: ${outsideRoot.join(", ")}`);
   }
 
-  if (missing.length === 0) return;
-
+  if (!missing.length) return;
   throw new Error(`Required lockfile(s) not found: ${missing.join(", ")}`);
 };
 
@@ -955,46 +718,28 @@ const assertStandardLockfile = (loadedManifest: LoadedManifest, rootDir: string)
 const standardLockfilePaths = (loadedManifest: LoadedManifest, rootDir: string): string[] => {
   if (loadedManifest.language === LANGUAGES.RUBY) return [rubyLockfilePath(loadedManifest.path)];
   const lockfiles = STANDARD_LOCKFILES[loadedManifest.packageManager] ?? [];
-  const directories = new Set([rootDir, dirname(loadedManifest.path)]);
-  const rootPaths = lockfiles.map((file) => resolve(rootDir, file));
-  const manifestPaths = lockfiles.map((file) => resolve(dirname(loadedManifest.path), file));
-  if (directories.size === 1) return rootPaths;
-  return rootPaths.concat(manifestPaths);
+  const directory = dirname(loadedManifest.path);
+  const paths = lockfiles.map((file) => resolve(rootDir, file));
+  if (directory === rootDir) return paths;
+  return paths.concat(lockfiles.map((file) => resolve(directory, file)));
 };
 
 const createVersionResolver = (
   manifests: LoadedManifest[],
   rootDir: string,
-  options: Pick<
-    CheckFiles,
-    "language" | "debug" | "yarnConfig" | "isTesting" | "packageManager" | "lockfile"
-  >,
+  options: NormalizedCheckFiles,
 ): VersionResolver => {
-  const singleManifestLanguage = manifests[0]?.language;
-  const hasSingleManifestLanguage =
-    singleManifestLanguage &&
-    manifests.every((manifest) => manifest.language === singleManifestLanguage);
-  const language =
-    options.language ||
-    (hasSingleManifestLanguage ? singleManifestLanguage : undefined) ||
-    resolveTargetLanguage(rootDir);
-  const existingManifest = manifests.find((manifest) => manifest.language === language);
-  const { provider, packageManager } =
-    existingManifest ||
-    (() => {
-      const defaultFile = DEFAULT_FILE_MATCHERS[language][0];
-      const filePath = resolve(rootDir, defaultFile);
-      return createProvider(language, filePath, options);
-    })();
-  const resolvedDependencyVersions: ResolvedDependencyVersions = {};
-
-  return {
-    provider,
-    resolveVersion: (packageName: string) =>
-      resolveProviderVersion(provider, language, manifests, packageName),
-    cachePrefix: resolutionCachePrefix(manifests, language, packageManager),
-    resolvedDependencyVersions,
-  };
+  const first = manifests[0]?.language;
+  const uniform = manifests.every((manifest) => manifest.language === first);
+  const inferred = uniform ? first : undefined;
+  const language = resolveTargetLanguage(rootDir, options.language || inferred);
+  const existing = manifests.find((manifest) => manifest.language === language);
+  const defaultPath = resolve(rootDir, DEFAULT_FILE_MATCHERS[language][0]);
+  const { provider, packageManager } = existing ?? createProvider(language, defaultPath, options);
+  const resolveVersion = (name: string) =>
+    resolveProviderVersion(provider, language, manifests, name);
+  const cachePrefix = resolutionCachePrefix(manifests, language, packageManager);
+  return { provider, resolveVersion, cachePrefix, resolvedDependencyVersions: {} };
 };
 
 const resolveTargetLanguage = (rootDir: string, language?: ProviderLanguage): ProviderLanguage => {
@@ -1022,37 +767,29 @@ const createProvider = (
 ): ProviderResolution => {
   const providerOptions = toProviderOptions(options);
 
-  switch (language) {
-    case LANGUAGES.NODEJS: {
-      const packageManager = resolveNodeManager(filePath, options);
-      return {
-        provider: new NodeJSProvider(Object.assign({}, providerOptions, { packageManager })),
-        packageManager,
-      };
-    }
-    case LANGUAGES.GO:
-    case LANGUAGES.RUST: {
-      const Provider = language === LANGUAGES.GO ? GoProvider : RustProvider;
-      return { provider: new Provider(providerOptions), packageManager: language };
-    }
-    case LANGUAGES.PYTHON: {
-      const packageManager = resolvePythonManager(filePath, options.packageManager);
-      return {
-        provider: new PythonProvider(filePath, packageManager, providerOptions),
-        packageManager,
-      };
-    }
-    case LANGUAGES.RUBY:
-      return { provider: new RubyProvider(filePath, providerOptions), packageManager: "bundler" };
-    case LANGUAGES.JAVA: {
-      const packageManager = detectJavaPackageManagerForManifest(filePath) ?? "maven";
-      return { provider: new JavaProvider({ ...providerOptions, packageManager }), packageManager };
-    }
-    default: {
-      const Provider = infrastructureProviders()[language];
-      return { provider: new Provider(), packageManager: language };
-    }
+  if (language === LANGUAGES.NODEJS) {
+    const packageManager = resolveNodeManager(filePath, options);
+    const provider = new NodeJSProvider({ ...providerOptions, packageManager });
+    return { provider, packageManager };
   }
+  if (language === LANGUAGES.PYTHON) {
+    const packageManager = resolvePythonManager(filePath, options.packageManager);
+    const provider = new PythonProvider(filePath, packageManager, providerOptions);
+    return { provider, packageManager };
+  }
+  if (language === LANGUAGES.JAVA) {
+    const packageManager = detectJavaPackageManagerForManifest(filePath) ?? "maven";
+    const provider = new JavaProvider({ ...providerOptions, packageManager });
+    return { provider, packageManager };
+  }
+  if (language === LANGUAGES.RUBY) {
+    return { provider: new RubyProvider(filePath, providerOptions), packageManager: "bundler" };
+  }
+  if (language === LANGUAGES.GO) {
+    return { provider: new GoProvider(providerOptions), packageManager: language };
+  }
+  const Provider = defaultProviders()[language];
+  return { provider: new Provider(), packageManager: language };
 };
 
 const toProviderOptions = (
@@ -1104,7 +841,8 @@ const validateJavaFiles = (files: string[], manager?: string): void => {
   if (managers.size > 1) throw new Error("Use separate maven and gradle targets for this project.");
 };
 
-const infrastructureProviders = () => ({
+const defaultProviders = () => ({
+  rust: RustProvider,
   compose: ComposeProvider,
   docker: DockerProvider,
   circleci: CircleCIProvider,
@@ -1124,17 +862,13 @@ const resolveProviderVersion = async (
   if (language === LANGUAGES.RUBY) return resolveRubyVersion(provider, manifests, packageName);
   const currentRefs = currentVersionRefsFor(manifests, packageName);
   const currentVersions = Object.keys(currentRefs);
-  const hasActionRefs = language === LANGUAGES.GITHUB_ACTIONS && currentVersions.length > 0;
-  const hasDockerVariants = language === LANGUAGES.DOCKER && currentVersions.length > 1;
-  const hasJavaVersions = language === LANGUAGES.JAVA && currentVersions.length > 0;
-  const resolvePerVersion = hasActionRefs || hasDockerVariants || hasJavaVersions;
-  if (!resolvePerVersion) {
+  if (!resolvePerVersion(language, currentVersions.length)) {
     const currentRef = currentRefs[currentVersions[0]];
     return provider.getLatestVersion(packageName, currentRef);
   }
 
   const resolvedVersions = await resolveProviderVersions(provider, packageName, currentRefs);
-  if (hasJavaVersions) {
+  if (language === LANGUAGES.JAVA) {
     const available = Object.values(resolvedVersions).find(Boolean);
     if (!available) return "";
     for (const current of currentVersions) resolvedVersions[current] ||= current;
@@ -1142,6 +876,13 @@ const resolveProviderVersion = async (
   }
   const version = resolvedVersions[currentVersions[0]];
   return { version, resolvedVersions };
+};
+
+const resolvePerVersion = (language: ProviderLanguage, count: number): boolean => {
+  if (count === 0) return false;
+  if (language === LANGUAGES.DOCKER) return count > 1;
+  const separate = language === LANGUAGES.GITHUB_ACTIONS || language === LANGUAGES.JAVA;
+  return separate;
 };
 
 const resolveRubyVersion = async (
@@ -1238,18 +979,14 @@ const resolveProviderVersions = async (
   packageName: string,
   currentRefs: Record<string, string>,
 ): Promise<Record<string, string>> => {
-  const versions = await Object.entries(currentRefs).reduce<Promise<Map<string, string>>>(
-    async (pending, [currentVersion, ref]) => {
-      const resolved = await pending;
-      const latestVersion =
-        ref === currentVersion
-          ? await provider.getLatestVersion(packageName, ref)
-          : await provider.getLatestVersion(packageName, ref, currentVersion);
-      resolved.set(currentVersion, latestVersion);
-      return resolved;
-    },
-    Promise.resolve(new Map()),
-  );
+  const versions = new Map<string, string>();
+  for (const [current, ref] of Object.entries(currentRefs)) {
+    const latest =
+      ref === current
+        ? await provider.getLatestVersion(packageName, ref)
+        : await provider.getLatestVersion(packageName, ref, current);
+    versions.set(current, latest);
+  }
   return Object.fromEntries(versions);
 };
 
@@ -1261,31 +998,15 @@ const assertProviderResolutionSupport = (
 ): void => {
   const providers = collectResolutionProviders(manifests, fallbackProvider);
   const needsLatestResolution = hasStringCodependencies(codependencies);
-  const hasMultipleProviders = providers.length > 1;
-  const hasUnsupportedPreciseMix = isPreciseMode && hasMultipleProviders;
-  const hasUnsupportedLatestMix = needsLatestResolution && hasMultipleProviders;
+  const requiresResolution = isPreciseMode || needsLatestResolution;
+  if (!requiresResolution) return;
+  if (providers.length > 1) throw new Error(unsupportedMixedResolutionMessage());
 
-  if (hasUnsupportedPreciseMix) {
-    throw new Error(unsupportedMixedResolutionMessage());
-  }
-
-  if (hasUnsupportedLatestMix) {
-    throw new Error(unsupportedMixedResolutionMessage());
-  }
-
-  providers.forEach((provider) => {
-    const { capabilities } = provider;
-    const lacksPreciseSupport = !capabilities.supportsPreciseMode;
-    const lacksLatestSupport = !capabilities.supportsLatestResolution;
-    const hasUnsupportedPreciseMode = isPreciseMode && lacksPreciseSupport;
-    const hasUnsupportedLatestMode = needsLatestResolution && lacksLatestSupport;
-    if (hasUnsupportedPreciseMode) {
-      throw new Error(unsupportedResolutionMessage(provider.language));
-    }
-
-    if (hasUnsupportedLatestMode) {
-      throw new Error(unsupportedResolutionMessage(provider.language));
-    }
+  providers.forEach(({ language, capabilities }) => {
+    const unsupportedMode = isPreciseMode && !capabilities.supportsPreciseMode;
+    const unsupportedLatest = needsLatestResolution && !capabilities.supportsLatestResolution;
+    const unsupported = unsupportedMode || unsupportedLatest;
+    if (unsupported) throw new Error(unsupportedResolutionMessage(language));
   });
 };
 
@@ -1356,48 +1077,40 @@ const normalizeCheckFiles = (options: CheckFiles): NormalizedCheckFiles => {
   );
 };
 
+const repeatedHelmNames = ({ provider, manifest }: LoadedManifest): string[] => {
+  if (!(provider instanceof HelmProvider)) return [];
+  const entries = Object.entries(manifest.dependencyVersions ?? {});
+  return entries.flatMap(([name, versions]) => (versions.length > 1 ? [name] : []));
+};
+
 const resolveFileCheckVersions = async (context: FileCheckContext): Promise<FileCheckVersions> => {
   const { options, manifests, versionResolver, isPreciseMode } = context;
-  reportStaleDependencies(context);
   const codependencies = options.codependencies || [];
+  const depNames = codependencies
+    .map((dep) => (typeof dep === "string" ? dep : Object.keys(dep)[0]))
+    .filter(Boolean);
+  reportStaleDependencies(context, depNames);
+  assertUnambiguousPins(manifests, depNames);
   const resolutionOptions = fileVersionOptions(context);
   const hasDependencies = codependencies.length > 0;
   let versionMap = hasDependencies
     ? await constructVersionMap({ ...resolutionOptions, codependencies })
     : {};
-  const depNames = codependencies
-    .map((dep) => (typeof dep === "string" ? dep : Object.keys(dep)[0]))
-    .filter(Boolean);
   if (isPreciseMode)
     versionMap = await resolvePreciseModeDeps(manifests, versionMap, resolutionOptions);
-  if (options.language === LANGUAGES.JAVA) {
-    for (const [name, target] of Object.entries(versionMap)) {
-      if (versionResolver.resolvedDependencyVersions[name]) continue;
-      const versions = manifests.flatMap(({ manifest }) => manifestVersionsFor(manifest, name));
-      versionResolver.resolvedDependencyVersions[name] = dependencyVersionResolutions(
-        versions,
-        target,
-      );
-    }
+  const perVersionNames =
+    options.language === LANGUAGES.JAVA
+      ? Object.keys(versionMap)
+      : manifests.flatMap(repeatedHelmNames);
+  const resolutions = versionResolver.resolvedDependencyVersions;
+  for (const name of perVersionNames) {
+    if (!Object.hasOwn(versionMap, name)) continue;
+    if (Object.hasOwn(resolutions, name)) continue;
+    const versions = manifests.flatMap(({ manifest }) => manifestVersionsFor(manifest, name));
+    resolutions[name] = dependencyVersionResolutions(versions, versionMap[name]);
   }
-  const resolvedManifests = withResolvedDependencyVersions(
-    manifests,
-    versionResolver.resolvedDependencyVersions,
-  );
-  return {
-    versionMap: aliasVersionMapForManifests(versionMap, resolvedManifests),
-    depNames: aliasCodependenciesForManifests(depNames, resolvedManifests),
-  };
+  return manifests.reduce(aliasDependencies, { versionMap, depNames });
 };
-
-const aliasCodependenciesForManifests = (
-  codependencies: string[],
-  manifests: LoadedManifest[],
-): string[] =>
-  manifests.reduce(
-    (aliases, manifest) => aliasCodependenciesForManifest(aliases, manifest),
-    codependencies,
-  );
 
 const resolvePreciseModeDeps = async (
   manifests: LoadedManifest[],
@@ -1405,7 +1118,8 @@ const resolvePreciseModeDeps = async (
   options: PreciseModeOptions,
 ): Promise<Record<string, string>> => {
   const allDepNames = collectAllDepNamesFromManifests(manifests);
-  const aliasedVersionMap = aliasVersionMapForManifests(versionMap, manifests);
+  const initial: FileCheckVersions = { versionMap, depNames: [] };
+  const { versionMap: aliasedVersionMap } = manifests.reduce(aliasDependencies, initial);
   const unresolvedDeps = allDepNames.filter((name) => !aliasedVersionMap[name]);
 
   if (unresolvedDeps.length === 0) return aliasedVersionMap;
@@ -1418,39 +1132,19 @@ const resolvePreciseModeDeps = async (
   return Object.assign({}, aliasedVersionMap, additionalMap);
 };
 
-const aliasVersionMapForManifests = (
-  versionMap: Record<string, string>,
-  manifests: LoadedManifest[],
-): Record<string, string> =>
-  manifests.reduce(
-    (aliasedMap, manifest) => aliasVersionMapForManifest(aliasedMap, manifest),
-    versionMap,
-  );
-
-const reportStaleDependencies = ({ options, manifests }: FileCheckContext): void => {
-  const codependencies = options.codependencies;
-  const shouldReport = codependencies?.length && !options.silent && !options.quiet;
+const reportStaleDependencies = (
+  { options, manifests }: FileCheckContext,
+  names: string[],
+): void => {
+  const shouldReport = names.length && !options.silent && !options.quiet;
   if (!shouldReport) return;
-  const stale = detectStaleCodependenciesFromManifests(codependencies, manifests);
+  const present = new Set(collectAllDepNamesFromManifests(manifests));
+  const stale = names.filter((name) => !present.has(name));
   if (stale.length === 0) return;
   options.onBeforeOutput?.();
   const label = stale.length === 1 ? "codependency" : "codependencies";
   logger.warn(`${stale.length} stale ${label} not found in any manifest:`);
   stale.forEach((name) => logger.warn(`  - ${name}`));
-};
-
-const detectStaleCodependenciesFromManifests = (
-  codependencies: import("../types").CodeDependencies,
-  manifests: LoadedManifest[],
-): string[] => {
-  const pinnedNames = codependencies
-    .map((dep) => (typeof dep === "string" ? dep : Object.keys(dep)[0]))
-    .filter(Boolean);
-
-  if (pinnedNames.length === 0) return [];
-
-  const allDepNames = new Set(collectAllDepNamesFromManifests(manifests));
-  return pinnedNames.filter((name) => !allDepNames.has(name));
 };
 
 const collectAllDepNamesFromManifests = (manifests: LoadedManifest[]): string[] =>
@@ -1484,355 +1178,236 @@ const createPackageValidator =
     };
   };
 
+const hasVisibleOutput = (options: NormalizedCheckFiles): boolean =>
+  !options.silent && !options.quiet;
+
 const previewFileCheck = (
   context: FileCheckContext,
   versions: FileCheckVersions,
-): FileCheckPreview => {
-  const { options, manifests, versionResolver, isPreciseMode } = context;
-  const isOutputEnabled = !options.silent && !options.quiet;
-  const hasPreviewOutput = !options.update || options.dryRun;
-  const hasOutputChanges = hasPreviewOutput && isOutputEnabled;
-  const canPromptInteractively = !options.dryRun && !options.isTesting;
-  const isInteractiveUpdate = options.interactive && options.update && canPromptInteractively;
-  const shouldCollectDiffs =
-    options.format !== undefined || hasOutputChanges || isInteractiveUpdate;
-  const resolvedManifests = withResolvedDependencyVersions(
-    manifests,
-    versionResolver.resolvedDependencyVersions,
-  );
-  const comparableManifests = resolvedManifests.map(({ manifest, provider }) => ({
-    ...manifest,
-    versionStrategy: provider.capabilities.versionStrategy,
-  }));
-  const diffOptions = { permissive: isPreciseMode, level: options.level };
-  const allDiffs = shouldCollectDiffs
-    ? collectDiffsFromManifests(
-        versions.versionMap,
-        comparableManifests,
-        versions.depNames,
-        diffOptions,
-      )
-    : [];
-  const shouldShowDiffs = hasOutputChanges && options.format === undefined;
-  const hasActionableDiffs = allDiffs.some((diff) => diff.willUpdate);
-  const shouldDisplayDiffs = shouldShowDiffs && hasActionableDiffs;
-  if (shouldDisplayDiffs) {
-    options.onBeforeOutput?.();
-    displayVersionDiffs(allDiffs);
-  }
-  return { allDiffs, shouldDisplayDiffs, isInteractiveUpdate };
+  updating: boolean,
+  interactive: boolean,
+) => {
+  const { options } = context;
+  const output = !updating && hasVisibleOutput(options);
+  const formatted = options.format !== undefined;
+  const needsDiffs = formatted || output || interactive;
+  const confirm = canConfirmMajorUpdates(options);
+  const { files, raw, resolved } = compareFiles(context, versions, needsDiffs || confirm);
+  const candidates = confirm ? raw : [];
+  const diffs = needsDiffs ? deduplicateVersionDiffs(raw, resolved) : [];
+  const displayed = displayPreview(diffs, options, output);
+  return { files, diffs, candidates, displayed };
+};
+
+const displayPreview = (
+  diffs: VersionDiff[],
+  options: NormalizedCheckFiles,
+  output: boolean,
+): boolean => {
+  if (!output) return false;
+  if (options.format !== undefined) return false;
+  if (!diffs.some((diff) => diff.willUpdate)) return false;
+  options.onBeforeOutput?.();
+  displayVersionDiffs(diffs);
+  return true;
+};
+
+const compareFiles = (context: FileCheckContext, versions: FileCheckVersions, report: boolean) => {
+  const { options, versionResolver, isPreciseMode: permissive } = context;
+  const { level } = options;
+  const { resolvedDependencyVersions } = versionResolver;
+  const resolved = new Set(Object.keys(resolvedDependencyVersions));
+  const pinned = new Set(versions.depNames);
+  const raw: VersionDiff[] = [];
+  const diffs = report ? raw : undefined;
+  const files = context.manifests.map((loaded) => {
+    const manifest = resolved.size
+      ? resolveManifest(loaded.manifest, resolvedDependencyVersions)
+      : loaded.manifest;
+    const { versionStrategy } = loaded.provider.capabilities;
+    const policy = { permissive, level, pinned, versionStrategy, diffs };
+    const updates = compareManifest(manifest, versions.versionMap, policy);
+    return { ...loaded, manifest, updates };
+  });
+  return { files, raw, resolved };
 };
 
 const applyFileCheck = async (
-  context: FileCheckContext,
-  preview: FileCheckPreview,
-  selection: FileCheckSelection,
+  files: ManifestChanges[],
+  options: NormalizedCheckFiles,
+  update: boolean,
+  displayed: boolean,
 ): Promise<void> => {
-  const { options, manifests, versionResolver, isPreciseMode } = context;
-  const hasFormatOutput = options.format !== undefined;
-  const shouldDeferFailure = hasFormatOutput || options.deferFailure;
-  const shouldSilenceCheckOutput = options.silent || hasFormatOutput || preview.shouldDisplayDiffs;
-  const resolutions = selectedVersionResolutions(
-    versionResolver.resolvedDependencyVersions,
-    selection,
-  );
-  const updateManifests = withResolvedDependencyVersions(manifests, resolutions);
-  const isOutOfDate = await checkLoadedManifests({
-    manifests: updateManifests,
-    versionMap: selection.versionMap,
-    isSilent: shouldSilenceCheckOutput,
-    isVerbose: options.verbose,
-    isQuiet: options.quiet,
-    isUpdating: selection.shouldUpdate,
-    isDebugging: options.debug,
-    isTesting: options.isTesting,
-    permissive: isPreciseMode,
-    codependencies: selection.depNames,
-    level: options.level,
-    deferFailure: shouldDeferFailure,
-    onBeforeOutput: options.onBeforeOutput,
-  });
-  const shouldReportDeferredFailure =
-    shouldDeferFailure && options.isCLI && isOutOfDate && !selection.shouldUpdate;
-  if (!shouldReportDeferredFailure) return;
-  options.onDeferredFailure?.();
-  process.exitCode = 1;
+  const formatted = options.format !== undefined;
+  const silent = options.silent || formatted || displayed;
+  const deferFailure = formatted || options.deferFailure;
+  const settings = { ...options, silent, deferFailure, update };
+  const packages = await checkLoadedManifests(files, settings);
+  reportManifestCheck(packages, settings);
 };
 
-const checkLoadedManifests = async (config: CheckLoadedManifestsOptions): Promise<boolean> => {
-  const options = { ...matchedFileOptions(config), onBeforeOutput: config.onBeforeOutput };
+const checkLoadedManifests = async (
+  manifests: ManifestChanges[],
+  options: NormalizedCheckFiles,
+): Promise<string[]> => {
   const packagesNeedingUpdate: string[] = [];
   const javaWrites: Array<() => void> = [];
-  for (const manifest of config.manifests) {
-    const manifestOptions = {
-      ...options,
-      versionStrategy: manifest.provider.capabilities.versionStrategy,
-    };
-    const versionMap = aliasVersionMapForManifest(config.versionMap, manifest);
-    const codependencies = aliasCodependenciesForManifest(config.codependencies, manifest);
-    const updates = checkManifestDependenciesForVersion(
-      versionMap,
-      manifest,
-      manifestOptions,
-      codependencies,
-    );
-    if (!updates) continue;
+  for (const manifest of manifests) {
+    const { updates } = manifest;
+    if (!reportDependencyIssues(updates, options)) continue;
     packagesNeedingUpdate[packagesNeedingUpdate.length] = manifest.file;
     const { provider, javaSource } = manifest;
     const java = provider instanceof JavaProvider && javaSource;
     if (java) {
       const changes = updates.depList.concat(updates.devDepList);
       javaWrites[javaWrites.length] = provider.prepareUpdate(manifest.path, changes, javaSource);
-    } else if (options.isUpdating) {
-      await applyManifestUpdates(manifest, updates, options.isDebugging, options.isTesting);
+    } else if (options.update) {
+      await applyManifestUpdates(manifest, options);
     }
   }
-  const writeJava = options.isUpdating && !options.isTesting;
+  const writeJava = options.update && !options.isTesting;
   if (writeJava) javaWrites.forEach((write) => write());
-  return reportManifestCheck(packagesNeedingUpdate, config);
+  return packagesNeedingUpdate;
 };
 
-const aliasVersionMapForManifest = (
-  versionMap: Record<string, string>,
-  loadedManifest: LoadedManifest,
-): Record<string, string> => {
-  const normalize = getPackageNormalizer(loadedManifest.provider);
-  if (!normalize) return versionMap;
+const aliasDependencies = (
+  selection: FileCheckVersions,
+  loaded: LoadedManifest,
+): FileCheckVersions => {
+  const normalize = loaded.provider.normalizePackageName;
+  if (!normalize) return selection;
 
-  const aliasedMap = Object.assign({}, versionMap);
-  const versionLookup = createNormalizedVersionLookup(versionMap, normalize);
-  const depNames = collectDepNamesFromManifest(loadedManifest.manifest);
-
-  depNames.forEach((name) => {
-    if (aliasedMap[name]) return;
-
-    const version = versionLookup.get(normalize(name));
-    if (version) aliasedMap[name] = version;
-  });
-
-  return aliasedMap;
-};
-
-const createNormalizedVersionLookup = (
-  versionMap: Record<string, string>,
-  normalize: PackageNormalizer,
-): Map<string, string> => {
-  const lookup = new Map<string, string>();
-  Object.entries(versionMap).forEach(([name, version]) => {
-    lookup.set(normalize(name), version);
-  });
-  return lookup;
-};
-
-const aliasCodependenciesForManifest = (
-  codependencies: string[] = [],
-  loadedManifest: LoadedManifest,
-): string[] => {
-  const normalize = getPackageNormalizer(loadedManifest.provider);
-  const shouldAlias = normalize && codependencies.length > 0;
-  if (!shouldAlias) return codependencies;
-
-  const aliases = new Set(codependencies);
-  const normalizedCodependencies = createNormalizedNameSet(codependencies, normalize);
-  const depNames = collectDepNamesFromManifest(loadedManifest.manifest);
-
-  depNames.forEach((name) => {
-    const normalizedName = normalize(name);
-    if (normalizedCodependencies.has(normalizedName)) aliases.add(name);
-  });
-
-  return Array.from(aliases);
-};
-
-const collectDepNamesFromManifest = (manifest: DependencyManifest): string[] => {
-  const sections = DEP_SECTIONS.map((section) => manifest[section]);
-  const dependencySections = sections.filter(
-    (section): section is Record<string, string> => section !== undefined,
-  );
-  return dependencySections.flatMap((section) => Object.keys(section));
-};
-
-const getPackageNormalizer = (provider: DependencyProvider): PackageNormalizer | null => {
-  if (!provider.normalizePackageName) return null;
-  return provider.normalizePackageName;
-};
-
-const createNormalizedNameSet = (names: string[], normalize: PackageNormalizer): Set<string> =>
-  new Set(names.map((name) => normalize(name)));
-
-const checkManifestDependenciesForVersion = (
-  versionMap: Record<string, string>,
-  loadedManifest: LoadedManifest,
-  options: ManifestCheckOptions,
-  codependencies?: Array<string>,
-): DepsToUpdate | undefined => {
-  const { isDebugging, isSilent } = options;
-
-  if (!hasDependencySections(loadedManifest.manifest)) return undefined;
-
-  const depsToUpdate = buildUpdateLists(
-    versionMap,
-    loadedManifest.manifest,
-    options,
-    codependencies,
-  );
-
-  if (isDebugging) {
-    logger.debug("checkManifestDependenciesForVersion debug info", depsToUpdate);
+  const versionMap = { ...selection.versionMap };
+  const versions = new Map<string, string>();
+  for (const [name, version] of Object.entries(versionMap)) {
+    versions.set(normalize(name), version);
   }
 
-  if (!hasDependencyIssues(depsToUpdate)) return undefined;
-
-  if (!isSilent) {
-    options.onBeforeOutput?.();
-    logDependencyIssues(depsToUpdate);
+  const aliases = new Set(selection.depNames);
+  const selected = new Set(selection.depNames.map(normalize));
+  for (const name of collectDepNamesFromManifest(loaded.manifest)) {
+    const key = normalize(name);
+    if (selected.has(key)) aliases.add(name);
+    if (versionMap[name]) continue;
+    const version = versions.get(key);
+    if (version) versionMap[name] = version;
   }
-
-  return depsToUpdate;
+  const depNames = Array.from(aliases);
+  return { versionMap, depNames };
 };
 
-const hasDependencySections = (manifest: DependencySections): boolean => {
-  return DEP_SECTIONS.some((section) => manifest[section] !== undefined);
+const collectDepNamesFromManifest = (manifest: DependencyManifest): string[] =>
+  DEP_SECTIONS.flatMap((section) => Object.keys(manifest[section] ?? {}));
+
+const reportDependencyIssues = (updates: DepsToUpdate, options: NormalizedCheckFiles): boolean => {
+  if (options.debug) logger.debug("checkManifestDependenciesForVersion debug info", updates);
+  const lists = Object.values(updates);
+  if (!lists.some((list) => list.length)) return false;
+  if (options.silent) return true;
+  options.onBeforeOutput?.();
+  lists.forEach(logDependencyIssueList);
+  return true;
 };
 
-const hasDependencyIssues = (depsToUpdate: DepsToUpdate): boolean => {
-  return dependencyUpdateLists(depsToUpdate).some((list) => list.length > 0);
+const selectedHelmVersions = (
+  manifest: DependencyManifest,
+  changes: DepToUpdateItem[],
+): ResolvedDependencyVersions => {
+  const entries = Object.entries(manifest.dependencyVersions ?? {});
+  const versions = entries.map(
+    ([name, values]) => [name, dependencyVersionResolutions(values)] as const,
+  );
+  const resolutions = Object.fromEntries(versions);
+  changes.forEach(({ name, actual, expected }) => {
+    resolutions[name][actual] = expected;
+  });
+  return resolutions;
 };
-
-const logDependencyIssues = (depsToUpdate: DepsToUpdate): void => {
-  dependencyUpdateLists(depsToUpdate).forEach(logDependencyIssueList);
-};
-
-const dependencyUpdateLists = (depsToUpdate: DepsToUpdate): DepToUpdateItem[][] => [
-  depsToUpdate.depList,
-  depsToUpdate.devDepList,
-  depsToUpdate.peerDepList,
-  depsToUpdate.optionalDepList,
-];
 
 const applyManifestUpdates = async (
-  loadedManifest: LoadedManifest,
-  depsToUpdate: DepsToUpdate,
-  isDebugging: boolean,
-  isTesting: boolean,
+  file: ManifestChanges,
+  options: NormalizedCheckFiles,
 ): Promise<void> => {
-  if (isTesting) {
-    logger.info(`test-writeFileSync: ${loadedManifest.path}`);
+  if (options.isTesting) {
+    logger.info(`test-writeFileSync: ${file.path}`);
     return;
   }
 
-  const updatedManifest = constructJson(loadedManifest.manifest, depsToUpdate, isDebugging);
-  const updatedNames = new Set(depsToUpdate.depList.map(({ name }) => name));
-  const recorded = Object.entries<readonly string[]>(
-    loadedManifest.manifest.dependencyVersions ?? {},
-  );
-  if (recorded.length) {
-    const isManifestOnly = !loadedManifest.provider.capabilities.supportsLatestResolution;
-    const resolutions = recorded.flatMap(([name, versions]) => {
-      if (!updatedNames.has(name)) return [[name, dependencyVersionResolutions(versions)]];
-      const resolved = updatedManifest.resolvedDependencyVersions?.[name];
-      if (resolved) return [[name, resolved]];
-      if (!isManifestOnly) return [];
-      const target = updatedManifest.dependencies[name];
-      const explicit = dependencyVersionResolutions(versions, target);
-      return [[name, explicit]];
-    });
-    updatedManifest.resolvedDependencyVersions = {
-      ...updatedManifest.resolvedDependencyVersions,
-      ...Object.fromEntries(resolutions),
-    };
+  const { manifest, deps, path, provider, updates } = file;
+  const { depList } = updates;
+  const source = deps ? { ...manifest, dependencies: {} } : manifest;
+  const updatedManifest = constructJson(source, updates, options.debug);
+  if (provider instanceof HelmProvider) {
+    updatedManifest.resolvedDependencyVersions = selectedHelmVersions(manifest, depList);
+  } else if (manifest.dependencyVersions) {
+    const manifestOnly = !provider.capabilities.supportsLatestResolution;
+    preserveRecordedVersions(updatedManifest, depList, manifestOnly);
   }
-  await loadedManifest.provider.writeManifest(loadedManifest.path, updatedManifest);
+  await provider.writeManifest(path, updatedManifest);
+};
+
+const preserveRecordedVersions = (
+  manifest: DependencyManifest,
+  changes: DepToUpdateItem[],
+  manifestOnly: boolean,
+): void => {
+  const recorded = Object.entries(manifest.dependencyVersions ?? {});
+  if (!recorded.length) return;
+  const updated = new Set(changes.map(({ name }) => name));
+  const resolutions = recorded.flatMap(([name, versions]) => {
+    if (!updated.has(name)) return [[name, dependencyVersionResolutions(versions)]];
+    if (manifest.resolvedDependencyVersions?.[name]) return [];
+    if (!manifestOnly) return [];
+    const explicit = dependencyVersionResolutions(versions, manifest.dependencies[name]);
+    return [[name, explicit]];
+  });
+  manifest.resolvedDependencyVersions = {
+    ...manifest.resolvedDependencyVersions,
+    ...Object.fromEntries(resolutions),
+  };
 };
 
 const reportManifestCheck = (
   packagesNeedingUpdate: string[],
-  config: CheckLoadedManifestsOptions,
-): boolean => {
-  const options = matchedFileOptions(config);
-  if (options.isDebugging) {
-    logger.debug("see updates", { packagesNeedingUpdate });
-  }
-
-  const isOutOfDate = packagesNeedingUpdate.length > 0;
-  const isOutputEnabled = !options.isSilent && !options.isQuiet;
-  const shouldLogSuccess = isOutputEnabled && !options.isUpdating;
-  if (!isOutOfDate) {
-    if (shouldLogSuccess) {
-      logger.info("No dependency issues found!");
-    }
-    return false;
-  }
-  if (options.isUpdating) {
-    if (isOutputEnabled) {
-      logger.info("Dependencies were not correct but should be updated! Check your git status.");
-    }
-    return true;
-  }
-  if (isOutputEnabled) {
-    logger.error("Dependencies are not correct.");
-  }
-  if (!config.deferFailure) {
-    throw new Error("Dependencies are not correct.");
-  }
-
-  return true;
+  options: NormalizedCheckFiles,
+): void => {
+  if (options.debug) logger.debug("see updates", { packagesNeedingUpdate });
+  const outdated = packagesNeedingUpdate.length > 0;
+  if (hasVisibleOutput(options)) logManifestResult(outdated, options.update);
+  if (!outdated) return;
+  if (options.update) return;
+  if (!options.deferFailure) throw new Error("Dependencies are not correct.");
+  if (!options.isCLI) return;
+  options.onDeferredFailure?.();
+  process.exitCode = 1;
 };
 
-const matchedFileOptions = (config: ManifestCheckOptions): MatchedFileOptions => {
-  const {
-    isUpdating = false,
-    isDebugging = false,
-    isSilent = true,
-    isVerbose = false,
-    isQuiet = false,
-    isTesting = false,
-    permissive = false,
-    level = "major",
-  } = config;
-  return { isUpdating, isDebugging, isSilent, isVerbose, isQuiet, isTesting, permissive, level };
+const logManifestResult = (outdated: boolean, updating: boolean): void => {
+  if (!outdated) {
+    if (!updating) logger.info("No dependency issues found!");
+    return;
+  }
+  if (!updating) return logger.error("Dependencies are not correct.");
+  logger.info("Dependencies were not correct but should be updated! Check your git status.");
 };
 
-const withResolvedDependencyVersions = (
-  manifests: LoadedManifest[],
-  resolvedDependencyVersions: ResolvedDependencyVersions,
-): LoadedManifest[] => {
-  const hasResolvedVersions = Object.keys(resolvedDependencyVersions).length > 0;
-  if (!hasResolvedVersions) return manifests;
-
-  return manifests.map((loadedManifest) => {
-    const versions = resolvedVersionsForManifest(
-      loadedManifest.manifest,
-      resolvedDependencyVersions,
-    );
-    return Object.assign({}, loadedManifest, {
-      manifest: Object.assign({}, loadedManifest.manifest, {
-        resolvedDependencyVersions: versions,
-      }),
-    });
-  });
-};
-
-const resolvedVersionsForManifest = (
-  manifest: DependencyManifest,
-  resolutions: ResolvedDependencyVersions,
-): ResolvedDependencyVersions => {
+const resolveManifest = (manifest: DependencyManifest, resolutions: ResolvedDependencyVersions) => {
   const entries = Object.entries(resolutions).map(([name, versions]) => {
-    const resolvedVersions = manifestResolutionsFor(manifest, name, versions);
-    return [name, resolvedVersions];
+    const current = new Set(manifestVersionsFor(manifest, name));
+    return [name, matchingVersions(versions, current)];
   });
-  return Object.fromEntries(entries);
+  const resolvedDependencyVersions = Object.fromEntries(entries);
+  return { ...manifest, resolvedDependencyVersions };
 };
 
-const manifestResolutionsFor = (
-  manifest: DependencyManifest,
-  packageName: string,
-  resolutions: Readonly<Record<string, string>>,
-): Record<string, string> => {
-  const currentVersions = new Set(manifestVersionsFor(manifest, packageName));
-  const entries = Object.entries(resolutions).filter(([version]) => currentVersions.has(version));
-  return Object.fromEntries(entries);
+const matchingVersions = (
+  versions: Readonly<Record<string, string>>,
+  current: ReadonlySet<string>,
+) => {
+  const matching = Object.entries(versions).filter(([version]) => current.has(version));
+  return Object.fromEntries(matching);
 };
+
 const manifestVersionsFor = (manifest: DependencyManifest, packageName: string): string[] => {
   const recordedVersions = manifest.dependencyVersions?.[packageName];
   if (recordedVersions) return recordedVersions.slice();
@@ -1846,28 +1421,17 @@ const manifestVersionsFor = (manifest: DependencyManifest, packageName: string):
 
 const selectedVersionResolutions = (
   resolutions: ResolvedDependencyVersions,
-  { versionMap, selectedVersions }: FileCheckSelection,
+  selection: FileCheckSelection,
 ): ResolvedDependencyVersions => {
-  const entries = Object.entries(resolutions).map(([name, versions]) => {
-    const isSelected = versionMap[name] !== undefined;
-    if (!isSelected) return [name, dependencyVersionResolutions(Object.keys(versions))];
-    const allVersions = !selectedVersions || selectedVersions.has(name);
-    if (allVersions) return [name, versions];
-    return [name, selectedPackageVersions(name, versions, selectedVersions)];
-  });
-  return Object.fromEntries(entries);
-};
-
-const selectedPackageVersions = (
-  name: string,
-  versions: Readonly<Record<string, string>>,
-  selected: ReadonlySet<string>,
-): Record<string, string> => {
-  const entries = Object.entries(versions).map(([current, latest]) => {
-    const chosen = selected.has(versionKey(name, current));
-    return [current, chosen ? latest : current];
-  });
-  return Object.fromEntries(entries);
+  const result: ResolvedDependencyVersions = {};
+  for (const [name, versions] of Object.entries(resolutions)) {
+    const selected = Object.entries(versions).map(([current, latest]) => {
+      const target = isSelected(selection, name, current) ? latest : current;
+      return [current, target];
+    });
+    result[name] = Object.fromEntries(selected);
+  }
+  return result;
 };
 
 const dependencyVersionResolutions = (

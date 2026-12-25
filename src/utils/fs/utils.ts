@@ -74,20 +74,19 @@ const calculatePatternMatch = (
 ): boolean => {
   const { value, pattern } = context;
   if (patternIndex === pattern.length) return valueIndex === value.length;
-  const character = pattern[patternIndex];
-  const isGlobStar = character === "*" && pattern[patternIndex + 1] === "*";
-  const isGlobStarDirectory = isGlobStar && pattern[patternIndex + 2] === "/";
-  if (isGlobStarDirectory) {
+  if (pattern.startsWith("**/", patternIndex)) {
     return matchGlobStarDirectory(context, valueIndex, patternIndex);
   }
-  if (isGlobStar) return matchGlobStar(context, valueIndex, patternIndex);
+  if (pattern.startsWith("**", patternIndex))
+    return matchGlobStar(context, valueIndex, patternIndex);
+  const character = pattern[patternIndex];
   if (character === "*") return matchStar(context, valueIndex, patternIndex);
-  const isAtEnd = valueIndex === value.length;
-  const isQuestionAtSeparator = value[valueIndex] === "/" && character === "?";
-  const cannotMatchCharacter = isAtEnd || isQuestionAtSeparator;
-  if (cannotMatchCharacter) return false;
-  const matchesCharacter = character === "?" || character === value[valueIndex];
-  return matchesCharacter && matchPatternAt(context, valueIndex + 1, patternIndex + 1);
+  if (valueIndex === value.length) return false;
+  const current = value[valueIndex];
+  const wildcard = character === "?";
+  const same = character === current;
+  const matches = wildcard ? current !== "/" : same;
+  return matches && matchPatternAt(context, valueIndex + 1, patternIndex + 1);
 };
 
 const isLiteralPattern = (pattern: string): boolean =>

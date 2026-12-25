@@ -127,6 +127,8 @@ export const GRADLE_MANIFEST_FILES = [
   `**/${MANIFEST_FILES.BUILD_GRADLE_KTS}`,
 ] as const;
 
+export const KUBERNETES_DIRECTORIES = ["k8s", "kubernetes", "manifests"] as const;
+
 export const DEFAULT_LANGUAGE_MANIFESTS = {
   [LANGUAGES.COMPOSE]: [
     MANIFEST_FILES.COMPOSE_YAML,
@@ -153,14 +155,10 @@ export const DEFAULT_LANGUAGE_MANIFESTS = {
     `**/${MANIFEST_FILES.HELM_VALUES_YAML}`,
     `**/${MANIFEST_FILES.HELM_VALUES_YML}`,
   ],
-  [LANGUAGES.KUBERNETES]: [
-    "k8s/**/*.yaml",
-    "k8s/**/*.yml",
-    "kubernetes/**/*.yaml",
-    "kubernetes/**/*.yml",
-    "manifests/**/*.yaml",
-    "manifests/**/*.yml",
-  ],
+  [LANGUAGES.KUBERNETES]: KUBERNETES_DIRECTORIES.flatMap((directory) => [
+    `${directory}/**/*.yaml`,
+    `${directory}/**/*.yml`,
+  ]),
   [LANGUAGES.KUSTOMIZE]: [
     MANIFEST_FILES.KUSTOMIZATION_YAML,
     MANIFEST_FILES.KUSTOMIZATION_YML,

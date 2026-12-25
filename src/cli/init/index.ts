@@ -336,12 +336,16 @@ const analyzeNodeProject = (files: OnboardingSourceFile[]): OnboardingProject | 
 
 const analyzeOnboardingProjectSync = (files: OnboardingSourceFile[]): OnboardingProject => {
   const normalizedFiles = normalizeSourceFiles(files);
-  const nodeProject = analyzeNodeProject(normalizedFiles);
-  const nodeManifests = nodeProject?.manifests ?? [];
-  const manifests = nodeManifests.concat(nonNodeManifests(normalizedFiles));
+  const {
+    manager,
+    managerVersion,
+    workspace = false,
+    manifests: node = [],
+    dependencies: nodeDeps = [],
+  } = analyzeNodeProject(normalizedFiles) ?? {};
+  const manifests = node.concat(nonNodeManifests(normalizedFiles));
   if (manifests.length === 0) throw new Error("No supported package manifests found");
 
-  const workspace = nodeProject?.workspace || false;
   const sourceFiles = new Map(normalizedFiles.map((file) => [file.path, file]));
   const parsed = manifests.flatMap(({ path, manager }) => {
     const provider = onboardingProvider(manager);
@@ -352,19 +356,12 @@ const analyzeOnboardingProjectSync = (files: OnboardingSourceFile[]): Onboarding
     const { dependencyVersions } = packageJson;
     return [{ path, name: path, packageJson, dependencyVersions }];
   });
-  const nonNodeDependencies = collectOnboardingDependencies(parsed);
-  const allDependencies = (nodeProject?.dependencies || []).concat(nonNodeDependencies);
+  const allDependencies = nodeDeps.concat(collectOnboardingDependencies(parsed));
   const entries = allDependencies.flatMap(onboardingDependencyEntries);
   const groups = dependencyEntryGroups(entries);
   const collected = Array.from(groups, ([name, group]) => createDependency(name, group));
   const dependencies = collected.toSorted((left, right) => left.name.localeCompare(right.name));
-  return {
-    manager: nodeProject?.manager,
-    managerVersion: nodeProject?.managerVersion,
-    workspace,
-    manifests,
-    dependencies,
-  };
+  return { manager, managerVersion, workspace, manifests, dependencies };
 };
 
 export const analyzeOnboardingProject = (files: OnboardingSourceFile[]): OnboardingProject => {

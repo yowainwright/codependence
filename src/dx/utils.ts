@@ -1,5 +1,12 @@
 import { createAnsiPattern, DEFAULT_WIDTH } from "./constants";
 
+export const isCiOutput = (): boolean => Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
+
+export const hasInteractiveTerminal = (): boolean =>
+  Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
+export const canPrompt = (): boolean => !isCiOutput() && hasInteractiveTerminal();
+
 export const getTerminalWidth = (): number => process.stdout.columns || DEFAULT_WIDTH;
 
 export const truncate = (value: string, maxLength: number): string => {

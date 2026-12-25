@@ -24,6 +24,7 @@ import {
 } from "../dx/output";
 import { SYMBOLS } from "../dx/report/constants";
 import { Prompt } from "../dx";
+import { isCiOutput } from "../dx/utils";
 import { exec } from "../utils/process";
 import { glob } from "../utils/fs";
 import { DEFAULT_IGNORE_PATTERNS } from "../manifest/constants";
@@ -31,6 +32,7 @@ import {
   expandTargets,
   CONFIG_FILES,
   formatValidationErrors,
+  isRecord,
   loadConfig,
   normalizeConfigShape,
   validateConfig,
@@ -93,6 +95,7 @@ import type {
 } from "./types";
 import { format } from "../dx/report";
 import { LANGUAGES, MANIFEST_FILES } from "../providers/constants";
+import { parsePackageManagerField } from "../providers/utils";
 import {
   CLI_ERROR_EXIT_CODE,
   INIT_TYPES,
@@ -113,7 +116,7 @@ import type {
   TargetRunResult,
   ConfiguredTarget as CodependenceTarget,
 } from "../types";
-import type { BinaryArgv } from "./types";
+import type { BinaryArgv, ParsedArgs } from "./types";
 
 export { configureBinaryHost } from "./utils";
 
@@ -137,18 +140,7 @@ export const initGitHubActions = (options: InitGitHubActionsOptions = {}): strin
   const rootDir = resolve(options.rootDir || process.cwd());
   const targets = configuredTargets(rootDir);
   const managers = selectManagers(targets, options.targets);
-  const versionsInput = parseAssignments(options.versions, "Versions");
-  const commands = parseAssignments(options.postUpdateCommands, "Post-update commands");
-  const schedules = parseAssignments(options.schedules, "Schedules");
-  const areas = new Set(managers.map(areaForManager));
-  const managerNames = new Set<string>(managers);
-  const commandKeys = new Set<string>(Array.from(managerNames).concat(Array.from(areas)));
-
-  assertAssignmentKeys(versionsInput, managerNames, "version manager(s)");
-  assertAssignmentKeys(commands, commandKeys, "post-update command target(s)");
-  assertAssignmentKeys(schedules, areas, "schedule area(s)");
-  assertSchedules(schedules);
-
+  const { versionsInput, commands, schedules, areas } = workflowAssignments(options, managers);
   const versions = resolveVersions(rootDir, targets, managers, versionsInput);
   const definitions = workflowDefinitions(managers, schedules);
   const paths = definitions.map(({ area }) => workflowPath(rootDir, area));
@@ -159,15 +151,25 @@ export const initGitHubActions = (options: InitGitHubActionsOptions = {}): strin
     : legacyInfrastructureWorkflowPath(rootDir, managers);
   const protectedPaths = legacyPath ? paths.concat(legacyPath) : paths;
   assertSafeWrites(rootDir, protectedPaths, force);
-  writeWorkflows(rootDir, targets, definitions, {
-    versions,
-    commands,
-    secretName: tokenSecret(options.tokenSecret),
-  });
+  const secretName = tokenSecret(options.tokenSecret);
+  writeWorkflows(rootDir, targets, definitions, { versions, commands, secretName });
   const migrationPath = force ? legacyPath : undefined;
-  if (!migrationPath) return paths;
-  migrateLegacyInfrastructureWorkflow(migrationPath);
+  if (migrationPath) migrateLegacyInfrastructureWorkflow(migrationPath);
   return paths;
+};
+
+const workflowAssignments = (options: InitGitHubActionsOptions, managers: DependencyManager[]) => {
+  const versionsInput = parseAssignments(options.versions, "Versions");
+  const commands = parseAssignments(options.postUpdateCommands, "Post-update commands");
+  const schedules = parseAssignments(options.schedules, "Schedules");
+  const areas = new Set(managers.map(areaForManager));
+  const commandKeys = new Set<string>([...managers, ...areas]);
+
+  assertAssignmentKeys(versionsInput, new Set(managers), "version manager(s)");
+  assertAssignmentKeys(commands, commandKeys, "post-update command target(s)");
+  assertAssignmentKeys(schedules, areas, "schedule area(s)");
+  assertSchedules(schedules);
+  return { versionsInput, commands, schedules, areas };
 };
 
 export const formatPerformanceMetrics = (
@@ -213,37 +215,22 @@ export async function initAction(input?: InitInput, codependencies: string[] = [
 
 export async function run(args: string[] = process.argv): Promise<void> {
   const isVersionRequested = args.length === 3 && args[2] === "--version";
-  if (isVersionRequested) {
-    logger.print(CLI_VERSION);
-    return;
-  }
-
+  if (isVersionRequested) return logger.print(CLI_VERSION);
   const parsed = parseArgs(args);
-  const isHelpRequested = Boolean(parsed.options.help);
-  if (isHelpRequested) {
-    showHelp();
-    return;
+  const { options } = parsed;
+  if (options.help) return showHelp();
+  if (options.styleguide) {
+    if (suppressOutput(options)) return;
+    return runCliStyleguide((message) => logger.print(message));
   }
+  if (options.legend) return logger.print(formatCliLegend());
+  await runCommand(args, parsed);
+}
 
-  const isStyleguideRequested = Boolean(parsed.options.styleguide);
-  if (isStyleguideRequested) {
-    if (suppressOutput(parsed.options)) return;
-    await runCliStyleguide((message) => logger.print(message));
-    return;
-  }
-
-  const isLegendRequested = Boolean(parsed.options.legend);
-  if (isLegendRequested) {
-    logger.print(formatCliLegend());
-    return;
-  }
-
-  if (parsed.command === "onboard") throw new Error("Unknown command: onboard");
-
-  const isInitCommand = args.includes("init");
-  if (isInitCommand) return runInitCommand(args, parsed.options);
-
-  await action(parsed.options as Options);
+async function runCommand(args: string[], { command, options }: ParsedArgs): Promise<void> {
+  if (command === "onboard") throw new Error("Unknown command: onboard");
+  if (args.includes("init")) return runInitCommand(args, options);
+  await action(options as Options);
 }
 
 export async function action(options: Options = {}): Promise<void | Options> {
@@ -275,27 +262,16 @@ export const mergeConfigs = (
   pathConfig: Record<string, unknown>,
 ): Options => {
   const hasPathConfig = Object.keys(pathConfig).length > 0;
-  const selectedBaseConfig = hasPathConfig ? {} : baseConfig;
   const codependenceConfig = pathConfig.codependence;
   const hasCodependenceKey = typeof codependenceConfig === "object" && codependenceConfig !== null;
   const normalizedPathConfig = hasCodependenceKey
     ? (codependenceConfig as Record<string, unknown>)
     : pathConfig;
-  const effectiveBaseConfig = omitOverriddenTargets(selectedBaseConfig, options);
-  const effectivePathConfig = omitOverriddenTargets(normalizedPathConfig, options);
-
-  const mergedConfig = Object.assign({}, effectiveBaseConfig, effectivePathConfig, options, {
-    isCLI: true,
-  });
-  const hasExplicitUpdate = Boolean(options.update);
-  const hasExplicitDryRun = options.dryRun !== undefined;
-  const hasInheritedDryRun = Boolean(mergedConfig.dryRun);
-  const shouldDisableInheritedDryRun =
-    hasExplicitUpdate && hasInheritedDryRun && !hasExplicitDryRun;
-  let updatedConfig = mergedConfig;
-  if (shouldDisableInheritedDryRun) {
-    updatedConfig = Object.assign({}, mergedConfig, { dryRun: false });
-  }
+  const selected = hasPathConfig ? normalizedPathConfig : baseConfig;
+  const config = omitOverriddenTargets(selected, options);
+  const mergedConfig = Object.assign({}, config, options, { isCLI: true });
+  const overrideDryRun = options.update && mergedConfig.dryRun && options.dryRun === undefined;
+  if (overrideDryRun) mergedConfig.dryRun = false;
 
   const {
     config: _usedConfig,
@@ -303,7 +279,7 @@ export const mergeConfigs = (
     isTestingCLI: _isTestingCLI,
     isTestingAction: _isTestingAction,
     ...updatedOptions
-  } = updatedConfig;
+  } = mergedConfig;
 
   return updatedOptions as Options;
 };
@@ -368,7 +344,7 @@ const runOnboardingPrompt = async (
 ): Promise<void> => {
   const prompt = new Prompt();
   try {
-    const configured = await configureOnboarding(prompt, project, options);
+    const configured = await configureOnboarding(prompt, project, options, rootDir);
     await applyOnboarding(rootDir, configured, options);
   } finally {
     prompt.close();
@@ -379,14 +355,13 @@ const configureOnboarding = async (
   prompt: Prompt,
   project: OnboardingProject,
   options: Record<string, unknown>,
+  rootDir: string,
 ): Promise<ConfiguredOnboarding> => {
   const answers = await collectOnboardingAnswers(prompt, project, options);
-  const versionedProject = await ensureOnboardingVersion(
-    prompt,
-    project,
-    answers.enforcement,
-    options,
-  );
+  const local = answers.enforcement === "local";
+  const versionedProject = local
+    ? project
+    : await ensureOnboardingVersion(prompt, project, options, rootDir);
   const workflow = project.manifests.every(({ manager }) => NODE_MANAGERS.has(manager));
   const tokenSecret = workflow ? undefined : stringOption(options.tokenSecret);
   const setup = createOnboardingSetup(versionedProject, answers, { workflow, tokenSecret });
@@ -396,30 +371,33 @@ const configureOnboarding = async (
 const ensureOnboardingVersion = async (
   prompt: Prompt,
   project: OnboardingProject,
-  enforcement: OnboardingEnforcement,
   options: Record<string, unknown>,
+  rootDir: string,
 ): Promise<OnboardingProject> => {
-  if (enforcement === "local") return project;
   const toolVersions = { ...project.toolVersions };
-  const rootDir = resolve(stringOption(options.rootDir) || process.cwd());
   const roots = new Map(project.manifests.map(({ manager, path }) => [manager, dirname(path)]));
   for (const manager of onboardingVersionManagers(project)) {
     const nodeVersion = manager === project.manager ? project.managerVersion : undefined;
     const configured = onboardingVersionOption(manager, options.version);
+    const known = configured || toolVersions[manager] || nodeVersion;
     const targetDir = resolve(rootDir, roots.get(manager) || ".");
-    const detected = detectedVersion(rootDir, targetDir, manager);
-    const version = configured || toolVersions[manager] || nodeVersion || detected;
-    if (version) {
-      toolVersions[manager] = version;
-      continue;
-    }
-    if (options.nonInteractive)
-      throw new Error(
-        `GitHub onboarding requires --version. Missing exact tool version for: ${manager}. Pass --version ${manager}=<version>.`,
-      );
-    toolVersions[manager] = await prompt.input(`Exact ${manager} version`);
+    const version = known || detectedVersion(rootDir, targetDir, manager);
+    toolVersions[manager] = version || (await promptVersion(manager, options, prompt));
   }
   return Object.assign({}, project, { toolVersions });
+};
+
+const promptVersion = (
+  manager: DependencyManager,
+  options: Record<string, unknown>,
+  prompt: Prompt,
+) => {
+  if (options.nonInteractive) {
+    throw new Error(
+      `GitHub onboarding requires --version. Missing exact tool version for: ${manager}. Pass --version ${manager}=<version>.`,
+    );
+  }
+  return prompt.input(`Exact ${manager} version`);
 };
 
 const onboardingVersionOption = (
@@ -626,12 +604,6 @@ const mergeManifest = (existing: unknown, generated: unknown): Record<string, un
   return Object.assign({}, preserved, generated);
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => {
-  const isObject = typeof value === "object" && value !== null;
-  if (!isObject) return false;
-  return !Array.isArray(value);
-};
-
 const hasFlatPolicy = (config: Record<string, unknown>): boolean => {
   if ("targets" in config) return true;
   return TARGET_OVERRIDE_FIELDS.some((field) => field in config);
@@ -755,9 +727,8 @@ const installOnboardingCli = async (
   setup: OnboardingSetup,
   options: { skipInstall: boolean; showProgress: boolean },
 ): Promise<void> => {
-  const needsLocalCli = answers.enforcement === "local" || answers.enforcement === "both";
-  const shouldSkipInstall = !needsLocalCli || options.skipInstall;
-  if (shouldSkipInstall) return;
+  if (answers.enforcement === "github") return;
+  if (options.skipInstall) return;
   if (!setup.install) return;
   const spinner = options.showProgress
     ? createSpinner(`Installing codependence with ${setup.install.command}...`).start()
@@ -916,18 +887,9 @@ const detectedVersion = (
 
 const readPackageManagerVersion = (rootDir: string, manager: DependencyManager): string => {
   const content = readFile(join(rootDir, MANIFEST_FILES.PACKAGE_JSON));
-  if (!content) return "";
-
-  try {
-    const packageJson = JSON.parse(content) as { packageManager?: unknown };
-    const packageManager = packageJson.packageManager;
-    if (typeof packageManager !== "string") return "";
-
-    const prefix = `${manager}@`;
-    return packageManager.startsWith(prefix) ? packageManager.slice(prefix.length) : "";
-  } catch {
-    return "";
-  }
+  const packageManager = parsePackageManagerField(content);
+  const prefix = `${manager}@`;
+  return packageManager.startsWith(prefix) ? packageManager.slice(prefix.length) : "";
 };
 
 const readGoVersion = (rootDir: string): string => {
@@ -1340,8 +1302,6 @@ const shouldUseStatusSpinner = (shouldShowStatus: boolean): boolean => {
 
   return Boolean(process.stdout.isTTY);
 };
-
-const isCiOutput = (): boolean => Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
 
 const actionStatusText = (packageName?: string, current?: number, total?: number): string => {
   const base = `🤼‍♀️ ${gradient("codependence")}`;

@@ -1,6 +1,6 @@
 import type { LANGUAGES } from "./constants";
 import type { LockfilePolicy } from "../types";
-import type { PYTHON_MANIFEST_TYPES, PYTHON_PACKAGE_MANAGERS } from "./python/constants";
+import type { PYTHON_PACKAGE_MANAGERS } from "./python/constants";
 
 export type ResolvedDependencyVersions = Record<string, Readonly<Record<string, string>>>;
 
@@ -10,6 +10,23 @@ export interface LanguageDetectionResult {
   language: Language;
   manifestFiles: string[];
   packageManager: string;
+}
+
+export interface PackageDependency {
+  readonly depName: string;
+  readonly packageName: string;
+  readonly datasource: "helm" | "docker";
+  readonly depType?: "image" | "tag";
+  readonly registryUrls?: readonly string[];
+  readonly currentValue: string | null;
+  readonly currentDigest?: string;
+  readonly skipReason?: string;
+  readonly lineNumber: number;
+}
+
+export interface PackageFileContent {
+  readonly deps: readonly PackageDependency[];
+  readonly manifest: DependencyManifest;
 }
 
 export interface DependencyManifest {
@@ -47,6 +64,7 @@ export interface DependencyProvider {
     currentVersion?: string,
     sourceVersion?: string,
   ): Promise<string>;
+  readPackageFile?(filePath: string): PackageFileContent;
   readManifest(filePath: string): DependencyManifest;
   writeManifest(filePath: string, manifest: DependencyManifest): void | Promise<void>;
   validatePackageName(packageName: string): boolean;
@@ -59,10 +77,6 @@ export interface ProviderOptions {
   packageManager?: string;
   isTesting?: boolean;
   regenerateLockfile?: LockfilePolicy;
-}
-
-export interface PackageManagerManifest {
-  packageManager?: unknown;
 }
 
 export interface DockerImage {
@@ -133,29 +147,10 @@ export interface DockerRegistryPage {
   readonly response: Response;
 }
 
-export interface GoLineState {
-  readonly inReplaceBlock: boolean;
-  readonly inExcludeBlock: boolean;
-}
-
 export interface GoDependencyLineResult {
   line: string;
   updated: boolean;
   found: boolean;
-}
-
-export interface GoProcessedLine extends GoDependencyLineResult {
-  state: GoLineState;
-}
-
-export interface GoProcessLinesResult {
-  readonly lines: string[];
-  readonly updatedCount: number;
-  readonly foundCount: number;
-}
-
-export interface GoProcessLinesState extends GoProcessLinesResult {
-  readonly state: GoLineState;
 }
 
 export interface GoUpdateResult {
@@ -198,39 +193,10 @@ export interface ParsedVersionTag {
 
 export type CargoSectionTarget = "dependencies" | "devDependencies";
 
-export interface CargoAssignment {
-  readonly aliasName: string;
-  readonly prefix: string;
-  readonly value: string;
-  readonly suffix: string;
-}
-
-export interface CargoInlineField {
-  readonly name: string;
-  readonly value: string;
-  readonly quoteStart: number;
-  readonly quoteEnd: number;
-}
-
-export interface CargoValueRange {
-  value: string;
-  suffix: string;
-}
-
-export interface CargoManifestLineResult {
-  line: string;
-  currentSection: CargoSectionTarget | null;
-}
-
 export interface ParsedCondaDependencyLine {
   readonly name: string;
   readonly version: string;
   readonly suffix: string;
-}
-
-export interface CondaWriteState {
-  inDependencies: boolean;
-  dependencyItemIndent: number | null;
 }
 
 export type PyprojectDependencySection =
@@ -238,11 +204,7 @@ export type PyprojectDependencySection =
   | "devDependencies"
   | "optionalDependencies";
 
-export interface PyprojectArrayContext {
-  readonly target: PyprojectDependencySection;
-}
-
-export type PythonManifestType = (typeof PYTHON_MANIFEST_TYPES)[keyof typeof PYTHON_MANIFEST_TYPES];
+export type PythonManifestType = "pyproject" | "pipfile" | "conda" | "requirements";
 
 export type PythonPackageManager =
   (typeof PYTHON_PACKAGE_MANAGERS)[keyof typeof PYTHON_PACKAGE_MANAGERS];

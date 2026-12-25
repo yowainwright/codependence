@@ -122,7 +122,7 @@ export const formatRegistryError = (packageName: string): string => {
   return lines.join("\n");
 };
 
-export const formatTimeoutError = (packageName: string, retryCount: number): string => {
+export const formatTimeoutError = (packageName: string, retryCount = 0): string => {
   const retryMsg = retryCount > 0 ? ` (Attempt ${retryCount}/3)` : "";
   const lines = [
     `[x] Failed to fetch version for "${packageName}"`,
@@ -181,32 +181,27 @@ export const formatGenericError = (packageName: string, errorStr: string): strin
 };
 
 export const formatEnhancedError = (context: ErrorContext): string => {
-  const {
-    packageName,
-    error: err,
-    isNetworkError,
-    isValidationError,
-    isPrivatePackage: isPrivate,
-    isRegistryMismatch,
-    isTimeout: timeout,
-    retryCount = 0,
-  } = context;
+  const { packageName, error, language, retryCount } = context;
+  const message = typeof error === "string" ? error : error.message;
+  const nonNode = language && language !== LANGUAGES.NODEJS;
+  if (nonNode) return formatProviderError(packageName, message);
 
-  const errorStr = typeof err === "string" ? err : err.message;
-  const isNonNodeProvider = context.language && context.language !== LANGUAGES.NODEJS;
-  if (isNonNodeProvider) return formatProviderError(packageName, errorStr);
+  const issue = formatPackageIssue(context);
+  if (issue) return issue;
+  if (context.isNetworkError) return formatNetworkError(packageName);
+  const timeout = context.isTimeout ?? isTimeout(error);
+  if (timeout) return formatTimeoutError(packageName, retryCount);
+  return formatGenericError(packageName, message);
+};
 
-  const detectedPrivate = isPrivate ?? isPrivatePackage(err);
-  const detectedRegistryMismatch = isRegistryMismatch ?? hasRegistryInError(err);
-  const detectedTimeout = !isNetworkError && (timeout ?? isTimeout(err));
-
-  if (isValidationError) return formatValidationError(packageName);
-  if (detectedPrivate) return formatPrivatePackageError(packageName);
-  if (detectedRegistryMismatch) return formatRegistryError(packageName);
-  if (detectedTimeout) return formatTimeoutError(packageName, retryCount);
-  if (isNetworkError) return formatNetworkError(packageName);
-
-  return formatGenericError(packageName, errorStr);
+const formatPackageIssue = (context: ErrorContext): string | undefined => {
+  const { packageName, error } = context;
+  if (context.isValidationError) return formatValidationError(packageName);
+  const isPrivate = context.isPrivatePackage ?? isPrivatePackage(error);
+  if (isPrivate) return formatPrivatePackageError(packageName);
+  const mismatch = context.isRegistryMismatch ?? hasRegistryInError(error);
+  if (mismatch) return formatRegistryError(packageName);
+  return undefined;
 };
 
 const formatProviderError = (packageName: string, errorStr: string): string => {

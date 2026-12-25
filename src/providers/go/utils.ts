@@ -1,30 +1,11 @@
 import { GO_PATTERNS } from "./constants";
-import type {
-  DependencyManifest,
-  GoDependencyLineResult,
-  GoLineState,
-  GoProcessedLine,
-  GoProcessLinesResult,
-  GoProcessLinesState,
-  GoUpdateResult,
-} from "../types";
+import type { DependencyManifest, GoDependencyLineResult, GoUpdateResult } from "../types";
 
 export const capabilities = {
   supportsLatestResolution: true,
   supportsPreciseMode: true,
   versionStrategy: "semver",
 } as const;
-
-export const isReplaceBlockStart = (line: string): boolean =>
-  GO_PATTERNS.REPLACE_BLOCK_START.exec(line) !== null;
-
-export const isExcludeBlockStart = (line: string): boolean =>
-  GO_PATTERNS.EXCLUDE_BLOCK_START.exec(line) !== null;
-
-export const isBlockClose = (line: string): boolean => GO_PATTERNS.BLOCK_CLOSE.exec(line) !== null;
-
-export const isReplaceLine = (line: string): boolean =>
-  GO_PATTERNS.REPLACE_LINE.exec(line) !== null;
 
 export const preserveFinalNewline = (content: string): string =>
   content.endsWith("\n") ? content : content + "\n";
@@ -33,7 +14,7 @@ export const updateRequireLine = (
   line: string,
   dependencies: Record<string, string>,
 ): GoDependencyLineResult => {
-  if (isReplaceLine(line)) return { line, updated: false, found: false };
+  if (GO_PATTERNS.REPLACE_LINE.test(line)) return { line, updated: false, found: false };
 
   const match = line.match(GO_PATTERNS.DEP_UPDATE_LINE);
   if (!match) return { line, updated: false, found: false };
@@ -48,59 +29,28 @@ export const updateRequireLine = (
   return { line: `${prefix}${pkgName}${space}${newVersion}${rest}`, updated: true, found: true };
 };
 
-const nextBlockState = (line: string, state: GoLineState): GoLineState | null => {
-  if (state.inReplaceBlock) {
-    return isBlockClose(line) ? { ...state, inReplaceBlock: false } : state;
-  }
-  if (state.inExcludeBlock) {
-    return isBlockClose(line) ? { ...state, inExcludeBlock: false } : state;
-  }
-  if (isReplaceBlockStart(line)) return { ...state, inReplaceBlock: true };
-  if (isExcludeBlockStart(line)) return { ...state, inExcludeBlock: true };
-  return null;
-};
-
-export const processLine = (
-  line: string,
-  state: GoLineState,
-  dependencies: Record<string, string>,
-): GoProcessedLine => {
-  const blockState = nextBlockState(line, state);
-  if (blockState) return { line, state: blockState, updated: false, found: false };
-  const { line: updatedLine, updated, found } = updateRequireLine(line, dependencies);
-  return { line: updatedLine, state, updated, found };
-};
-
-const processLines = (
-  lines: string[],
-  dependencies: Record<string, string>,
-): GoProcessLinesResult => {
-  const initial: GoProcessLinesState = {
-    lines: [],
-    state: { inReplaceBlock: false, inExcludeBlock: false },
-    updatedCount: 0,
-    foundCount: 0,
-  };
-
-  return lines.reduce((acc, line) => {
-    const result = processLine(line, acc.state, dependencies);
-    const updatedCount = acc.updatedCount + (result.updated ? 1 : 0);
-    const foundCount = acc.foundCount + (result.found ? 1 : 0);
-    return {
-      lines: acc.lines.concat(result.line),
-      state: result.state,
-      updatedCount,
-      foundCount,
-    };
-  }, initial);
-};
-
 export const updateExistingRequireLines = (
   content: string,
   dependencies: Record<string, string>,
 ): GoUpdateResult => {
-  const { lines, updatedCount, foundCount } = processLines(content.split("\n"), dependencies);
-  return { content: lines.join("\n"), updatedCount, foundCount };
+  let skipping = false;
+  let updatedCount = 0;
+  let foundCount = 0;
+  const lines = content.split("\n");
+  for (const [index, line] of lines.entries()) {
+    if (skipping) {
+      skipping = !GO_PATTERNS.BLOCK_CLOSE.test(line);
+      continue;
+    }
+    skipping = GO_PATTERNS.IGNORED_BLOCK_START.test(line);
+    if (skipping) continue;
+    const result = updateRequireLine(line, dependencies);
+    if (result.updated) updatedCount++;
+    if (result.found) foundCount++;
+    lines[index] = result.line;
+  }
+  const updated = lines.join("\n");
+  return { content: updated, updatedCount, foundCount };
 };
 
 const parseDependencyLine = (line: string): [string, string] | null => {

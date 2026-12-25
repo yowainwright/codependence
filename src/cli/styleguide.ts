@@ -1,4 +1,5 @@
 import { radio, select } from "../dx/prompt";
+import { canPrompt } from "../dx/utils";
 import {
   bold,
   cyan,
@@ -170,11 +171,8 @@ const runPromptDemo = async (
   write: StyleguideWriter,
   prompts: StyleguidePrompts,
 ): Promise<void> => {
-  writeScreen(
-    write,
-    "Radio and checkbox prompts",
-    "First, choose one package with the radio prompt.",
-  );
+  const title = "Radio and checkbox prompts";
+  writeScreen(write, title, "First, choose one package with the radio prompt.");
   const radioValue = await prompts
     .radio({
       message: "Choose one package",
@@ -186,7 +184,7 @@ const runPromptDemo = async (
 
   writeScreen(
     write,
-    "Radio and checkbox prompts",
+    title,
     `Radio returned: ${radioValue}\n\nNow choose multiple packages. Try Space, a, n, and scrolling.`,
   );
   const selected = await prompts
@@ -198,7 +196,7 @@ const runPromptDemo = async (
   if (!selected) return;
 
   const summary = selected.length > 0 ? selected.join(", ") : "none";
-  writeScreen(write, "Radio and checkbox prompts", `Checkbox returned: ${summary}`);
+  writeScreen(write, title, `Checkbox returned: ${summary}`);
   await waitForReturn(prompts);
 };
 
@@ -214,18 +212,11 @@ const runStyleguideDemo = (
   return runPromptDemo(write, prompts);
 };
 
-const isCiOutput = (): boolean => Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
-
-const isInteractiveStyleguide = (): boolean => {
-  if (isCiOutput()) return false;
-  return Boolean(process.stdin.isTTY && process.stdout.isTTY);
-};
-
 export const runCliStyleguide = async (
   write: StyleguideWriter = (message) => process.stdout.write(`${message}\n`),
   prompts: StyleguidePrompts = DEFAULT_PROMPTS,
 ): Promise<void> => {
-  if (!isInteractiveStyleguide()) {
+  if (!canPrompt()) {
     write(formatCliStyleguide());
     return;
   }

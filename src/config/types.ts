@@ -24,14 +24,6 @@ export interface ParsedLine {
   text: string;
 }
 
-export interface SplitState {
-  items: string[];
-  quote: string | null;
-  braceDepth: number;
-  bracketDepth: number;
-  current: string;
-}
-
 export interface ParsedBlock {
   value: unknown;
   nextIndex: number;

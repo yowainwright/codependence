@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { LANGUAGES } from "../constants";
-import type { DependencyManifest, DependencyProvider } from "../types";
+import type { DependencyManifest, DependencyProvider, PackageFileContent } from "../types";
 import { isSafeImageName, manifestOnlyResolution } from "../infra";
-import { capabilities, parseManifest, updateManifest } from "./utils";
+import { capabilities, extractPackageFile, updateManifest } from "./utils";
 
 export class ComposeProvider implements DependencyProvider {
   readonly language = LANGUAGES.COMPOSE;
@@ -12,9 +12,13 @@ export class ComposeProvider implements DependencyProvider {
     return manifestOnlyResolution("Compose");
   }
 
-  readManifest(filePath: string): DependencyManifest {
+  readPackageFile(filePath: string): PackageFileContent {
     const content = readFileSync(filePath, "utf8");
-    return parseManifest(filePath, content);
+    return extractPackageFile(content, filePath);
+  }
+
+  readManifest(filePath: string): DependencyManifest {
+    return this.readPackageFile(filePath).manifest;
   }
 
   writeManifest(filePath: string, manifest: DependencyManifest): void {

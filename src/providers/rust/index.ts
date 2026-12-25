@@ -1,22 +1,18 @@
 import { readFileSync, writeFileSync } from "fs";
 import { exec } from "../../utils/process";
 import { LANGUAGES } from "../constants";
-import type {
-  CargoSectionTarget,
-  DependencyManifest,
-  DependencyProvider,
-  ProviderOptions,
-} from "../types";
+import type { DependencyManifest, DependencyProvider, ProviderOptions } from "../types";
 import { CARGO_PACKAGE_MANAGER } from "./constants";
 
 import {
   isCargoPackageName,
+  normalizeCargoPackageName,
   readLatestCargoVersion,
-  updateCargoManifestLine,
+  updateManifest,
   parseManifest,
   capabilities,
 } from "./utils";
-export { normalizeCargoPackageName, updateCargoDependencyLine } from "./utils";
+export { normalizeCargoPackageName } from "./utils";
 
 export class RustProvider implements DependencyProvider {
   readonly language = LANGUAGES.RUST;
@@ -24,15 +20,12 @@ export class RustProvider implements DependencyProvider {
 
   constructor(_options: ProviderOptions = {}) {}
 
-  normalizePackageName(packageName: string): string {
-    return packageName.replaceAll("_", "-");
-  }
+  normalizePackageName = normalizeCargoPackageName;
 
   async getLatestVersion(packageName: string): Promise<string> {
     const args = ["search", packageName, "--limit", "1"];
     const result = await exec(CARGO_PACKAGE_MANAGER, args);
-    const latestVersion = readLatestCargoVersion(result.stdout, packageName);
-    return latestVersion;
+    return readLatestCargoVersion(result.stdout, packageName);
   }
 
   readManifest(filePath: string): DependencyManifest {
@@ -42,22 +35,9 @@ export class RustProvider implements DependencyProvider {
 
   writeManifest(filePath: string, manifest: DependencyManifest): void {
     const content = readFileSync(filePath, "utf8");
-    const updated = content.split("\n").reduce(
-      (state, line) => {
-        const result = updateCargoManifestLine(line, state.currentSection, manifest);
-        return {
-          currentSection: result.currentSection,
-          lines: state.lines.concat(result.line),
-        };
-      },
-      { currentSection: null as CargoSectionTarget | null, lines: [] as string[] },
-    );
-
-    writeFileSync(filePath, updated.lines.join("\n"));
+    const updated = updateManifest(content, manifest);
+    writeFileSync(filePath, updated);
   }
 
-  validatePackageName(packageName: string): boolean {
-    const isValid = isCargoPackageName(packageName);
-    return isValid;
-  }
+  validatePackageName = isCargoPackageName;
 }

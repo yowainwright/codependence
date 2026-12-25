@@ -94,6 +94,26 @@ describe("HelmProvider", () => {
     await assert.rejects(() => provider.getLatestVersion("redis"), /Helm provider requires/);
   });
 
+  test("a direct Helm write rejects one pin for two chart repositories", () => {
+    const content = [
+      "dependencies:",
+      "  - name: redis",
+      "    repository: https://charts.example.com/one",
+      "    version: '1.0.0'",
+      "  - name: redis",
+      "    repository: https://charts.example.com/two",
+      "    version: '1.0.0'",
+    ].join("\r\n");
+    writeFileSync(chartPath, content);
+    const provider = new HelmProvider();
+    const manifest = { filePath: chartPath, dependencies: { redis: "2.0.0" } };
+    assert.throws(
+      () => provider.writeManifest(chartPath, manifest),
+      /Ambiguous dependency "redis"/,
+    );
+    assert.equal(readFileSync(chartPath, "utf8"), content);
+  });
+
   test("should read Chart.yaml dependency versions", () => {
     const content = `apiVersion: v2
 name: chart-name
@@ -187,6 +207,49 @@ dependencies:
     );
   });
 
+  test("retains skipped chart declarations without exposing them as editable pins", () => {
+    const digest = `sha256:${"a".repeat(64)}`;
+    const content = [
+      "dependencies:",
+      "  - name: redis",
+      "    repository: file://../redis",
+      "    version: 1.0.0",
+      "  - name: redis",
+      "    repository: https://charts.example.com",
+      `    version: "${digest}"`,
+    ].join("\r\n");
+    writeFileSync(chartPath, content);
+    const { deps, manifest } = new HelmProvider().readPackageFile(chartPath);
+    assert.deepEqual(manifest.dependencies, {});
+    assert.equal(deps[0].skipReason, "local-dependency");
+    assert.equal(deps[1].currentDigest, digest);
+    assert.equal(deps[1].lineNumber, 7);
+    assert.ok(deps[1].skipReason);
+  });
+
+  test("skips nameless charts and reports missing versions and invalid names", () => {
+    const content = [
+      "dependencies:",
+      "  - version: 2.0.0",
+      "    repository: https://charts.example.com",
+      "  - name: redis",
+      "    repository: https://charts.example.com",
+      "  - name: bad chart",
+      "    version: 1.2.3",
+      "    repository: https://charts.example.com",
+    ].join("\n");
+    writeFileSync(chartPath, content);
+    const { deps, manifest } = new HelmProvider().readPackageFile(chartPath);
+    assert.deepEqual(manifest.dependencies, {});
+    assert.deepEqual(
+      deps.map(({ depName, lineNumber, skipReason }) => [depName, lineNumber, skipReason]),
+      [
+        ["redis", 4, "unspecified-version"],
+        ["bad chart", 7, "invalid-name"],
+      ],
+    );
+  });
+
   test("should ignore unsafe Chart.yaml dependencies", () => {
     const content = `apiVersion: v2
 name: chart-name
@@ -218,6 +281,33 @@ maintainers:
         safe: "1.2.3",
       },
     });
+  });
+
+  test("updates only the selected inline image tag and preserves formatting", () => {
+    const valuesPath = join(chartDir, "values.yaml");
+    const content = 'api:\r\n  image: "redis:7.2.4" # keep\r\nworker:\r\n  image: redis:7.0.0\r\n';
+    writeFileSync(valuesPath, content);
+    const provider = new HelmProvider();
+    const { manifest } = provider.readPackageFile(valuesPath);
+    assert.deepEqual(manifest.dependencyVersions?.redis, ["7.2.4", "7.0.0"]);
+
+    provider.writeManifest(valuesPath, {
+      ...manifest,
+      dependencies: { redis: "7.2.5" },
+      resolvedDependencyVersions: { redis: { "7.2.4": "7.2.5", "7.0.0": "7.0.0" } },
+    });
+    assert.equal(readFileSync(valuesPath, "utf8"), content.replace("7.2.4", "7.2.5"));
+  });
+
+  test("leaves images with missing or invalid tags untouched", () => {
+    const valuesPath = join(chartDir, "values.yaml");
+    const content =
+      "cache:\n  image:\n    repository: redis\nworker:\n  image:\n    repository: redis\n    tag: invalid tag\n";
+    writeFileSync(valuesPath, content);
+    const provider = new HelmProvider();
+    assert.deepEqual(provider.readPackageFile(valuesPath).deps, []);
+    provider.writeManifest(valuesPath, { filePath: valuesPath, dependencies: { redis: "7.2.5" } });
+    assert.equal(readFileSync(valuesPath, "utf8"), content);
   });
 
   test("should read and update explicit values image tags", () => {
