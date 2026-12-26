@@ -1,18 +1,6 @@
 import type { DependencyManifest } from "../types";
-import {
-  appendDependencyVersion,
-  emptyInfraManifest,
-  hasTemplate,
-  updateScalarRange,
-  type ScalarRange,
-} from "../infra/utils";
+import { hasTemplate, infraManifest, updateScalarRange, type ScalarRange } from "../infra/utils";
 import { TERRAFORM_PATTERNS } from "./constants";
-
-export const capabilities = {
-  supportsLatestResolution: false,
-  supportsPreciseMode: false,
-  versionStrategy: "semver",
-} as const;
 
 interface Assignment extends ScalarRange {
   line: number;
@@ -28,67 +16,31 @@ interface TerraformBlock {
 const TERRAFORM_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
 const TERRAFORM_VERSION_PATTERN = new RegExp("^[~\\x3e\\x3c=!,.\\sA-Za-z0-9_-]+$");
 
+export const capabilities = {
+  supportsLatestResolution: false,
+  supportsPreciseMode: false,
+  versionStrategy: "semver",
+} as const;
+
+export const parseManifest = (filePath: string, content: string): DependencyManifest =>
+  infraManifest(filePath, terraformDependencies(content.split("\n")));
+
+export const updateManifest = (content: string, manifest: DependencyManifest): string => {
+  const lines = content.split("\n");
+  for (const { name, field, url } of terraformDependencies(lines)) {
+    const next = manifest.dependencies[name];
+    if (!next) continue;
+    if (url) url.searchParams.set("ref", next);
+    const value = url ? `git::${url}` : next;
+    lines[field.line] = updateScalarRange(lines[field.line], field, value);
+  }
+  return lines.join("\n");
+};
+
 export const isSafeTerraformName = (value: string | undefined): value is string => {
   if (!value) return false;
   if (hasTemplate(value)) return false;
   return TERRAFORM_NAME_PATTERN.test(value);
-};
-
-const isSafeTerraformVersion = (value: string | null | undefined): value is string => {
-  if (!value) return false;
-  if (hasTemplate(value)) return false;
-  return TERRAFORM_VERSION_PATTERN.test(value);
-};
-
-const gitDependency = (source: Assignment, version?: Assignment) => {
-  if (!source.value.includes("?")) return null;
-  try {
-    const url = new URL(source.value.replace(/^git::/, ""));
-    const ref = url.searchParams.get("ref");
-    if (!isSafeTerraformVersion(ref)) return null;
-    const path = url.pathname.replace(/\.git$/, "").replace(/^\/+/, "");
-    const name = `${url.hostname}/${path}`;
-    if (!isSafeTerraformName(name)) return null;
-    if (!version?.value) return { name, version: ref, field: source, url };
-    const current = isSafeTerraformVersion(version.value) ? version.value : ref;
-    return { name, version: current, field: version };
-  } catch {
-    return null;
-  }
-};
-
-const terraformDependency = ({ module, source, version }: TerraformBlock) => {
-  if (!source) return null;
-  const name = source.value;
-  if (module) {
-    const git = gitDependency(source, version);
-    if (git) return git;
-    if (name.includes("://")) return null;
-  }
-  if (!isSafeTerraformName(name)) return null;
-  if (!version) return null;
-  if (!isSafeTerraformVersion(version.value)) return null;
-  return { name, version: version.value, field: version };
-};
-
-const braceDelta = (line: string): number => {
-  const withoutStrings = line.replace(/"[^"]*"|'[^']*'/g, "");
-  const opens = (withoutStrings.match(/\{/g) || []).length;
-  const closes = (withoutStrings.match(/\}/g) || []).length;
-  return opens - closes;
-};
-
-const readAssignment = (block: TerraformBlock, line: string, index: number): void => {
-  const match = TERRAFORM_PATTERNS.STRING_ASSIGNMENT.exec(line);
-  if (!match) return;
-  const key = match[1].split("=")[0].trim();
-  const tracked = key === "source" || key === "version";
-  if (!tracked) return;
-
-  const value = match[3];
-  const start = match[1].length + 1;
-  const end = start + value.length;
-  block[key] = { value, line: index, start, end };
 };
 
 function* terraformDependencies(lines: string[]) {
@@ -117,22 +69,59 @@ function* terraformDependencies(lines: string[]) {
   }
 }
 
-export const parseManifest = (filePath: string, content: string): DependencyManifest => {
-  const manifest = emptyInfraManifest(filePath);
-  for (const { name, version } of terraformDependencies(content.split("\n"))) {
-    appendDependencyVersion(manifest, name, version);
+const terraformDependency = ({ module, source, version }: TerraformBlock) => {
+  if (!source) return null;
+  const name = source.value;
+  if (module) {
+    const git = gitDependency(source, version);
+    if (git) return git;
+    if (name.includes("://")) return null;
   }
-  return manifest;
+  if (!isSafeTerraformName(name)) return null;
+  if (!version) return null;
+  if (!isSafeTerraformVersion(version.value)) return null;
+  return { name, version: version.value, field: version };
 };
 
-export const updateManifest = (content: string, manifest: DependencyManifest): string => {
-  const lines = content.split("\n");
-  for (const { name, field, url } of terraformDependencies(lines)) {
-    const next = manifest.dependencies[name];
-    if (!next) continue;
-    if (url) url.searchParams.set("ref", next);
-    const value = url ? `git::${url}` : next;
-    lines[field.line] = updateScalarRange(lines[field.line], field, value);
+const gitDependency = (source: Assignment, version?: Assignment) => {
+  if (!source.value.includes("?")) return null;
+  try {
+    const url = new URL(source.value.replace(/^git::/, ""));
+    const ref = url.searchParams.get("ref");
+    if (!isSafeTerraformVersion(ref)) return null;
+    const path = url.pathname.replace(/\.git$/, "").replace(/^\/+/, "");
+    const name = `${url.hostname}/${path}`;
+    if (!isSafeTerraformName(name)) return null;
+    if (!version?.value) return { name, version: ref, field: source, url };
+    const current = isSafeTerraformVersion(version.value) ? version.value : ref;
+    return { name, version: current, field: version };
+  } catch {
+    return null;
   }
-  return lines.join("\n");
+};
+
+const isSafeTerraformVersion = (value: string | null | undefined): value is string => {
+  if (!value) return false;
+  if (hasTemplate(value)) return false;
+  return TERRAFORM_VERSION_PATTERN.test(value);
+};
+
+const braceDelta = (line: string): number => {
+  const withoutStrings = line.replace(/"[^"]*"|'[^']*'/g, "");
+  const opens = (withoutStrings.match(/\{/g) || []).length;
+  const closes = (withoutStrings.match(/\}/g) || []).length;
+  return opens - closes;
+};
+
+const readAssignment = (block: TerraformBlock, line: string, index: number): void => {
+  const match = TERRAFORM_PATTERNS.STRING_ASSIGNMENT.exec(line);
+  if (!match) return;
+  const key = match[1].split("=")[0].trim();
+  const tracked = key === "source" || key === "version";
+  if (!tracked) return;
+
+  const value = match[3];
+  const start = match[1].length + 1;
+  const end = start + value.length;
+  block[key] = { value, line: index, start, end };
 };

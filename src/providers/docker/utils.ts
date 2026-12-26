@@ -13,6 +13,7 @@ import type {
   DockerVersionTag,
   ResolvedDependencyVersions,
 } from "../types";
+import { appendDependencyVersion } from "../utils";
 import {
   DOCKER_AUTH_HOSTS,
   DOCKER_BEARER_PREFIX,
@@ -36,54 +37,12 @@ export const capabilities = {
 
 export const defaultFetch: DockerFetch = globalThis.fetch.bind(globalThis);
 
-const emptyManifest = (filePath: string): DependencyManifest => {
-  const manifest = {
-    filePath,
-    dependencies: {},
-    dependencyVersions: {},
-  };
-  return manifest;
-};
+export const ghcrEnvironmentCredentials = (): DockerRegistryCredentials => {
+  const explicit = environmentCredentials("GHCR_USERNAME", "GHCR_TOKEN");
+  const hasExplicitCredentials = Boolean(explicit.username || explicit.token);
+  if (hasExplicitCredentials) return explicit;
 
-const isScratchImage = (image: DockerImage): boolean => image.name === "scratch";
-
-const hasDockerVariable = (image: string): boolean => image.includes("$");
-
-const readDockerArgument = (line: string): DockerArgument | null => {
-  const match = line.match(DOCKER_PATTERNS.ARG_LINE);
-  if (!match) return null;
-
-  return { name: match[2], value: match[5] };
-};
-
-const dockerArgumentReference = (value: string): DockerArgumentReference | null => {
-  const match = value.match(DOCKER_PATTERNS.ARG_REFERENCE);
-  if (!match) return null;
-
-  const matchIndex = match.index || 0;
-  const prefix = value.slice(0, matchIndex);
-  const suffix = value.slice(matchIndex + match[0].length);
-  const remainingValue = `${prefix}${suffix}`;
-  if (remainingValue.includes("$")) return null;
-
-  const name = match[1] || match[2];
-  return name ? { name, prefix, suffix } : null;
-};
-
-const splitDockerImage = (image: string): DockerImage => {
-  const lastSlash = image.lastIndexOf("/");
-  const lastColon = image.lastIndexOf(":");
-  const hasTag = lastColon > lastSlash;
-
-  if (!hasTag) {
-    const imageSpec = { name: image, version: "latest" };
-    return imageSpec;
-  }
-
-  const name = image.slice(0, lastColon);
-  const version = image.slice(lastColon + 1);
-  const imageSpec = { name, version };
-  return imageSpec;
+  return environmentCredentials("GITHUB_ACTOR", "GITHUB_TOKEN");
 };
 
 export const environmentCredentials = (
@@ -94,15 +53,17 @@ export const environmentCredentials = (
   token: process.env[tokenName],
 });
 
-export const ghcrEnvironmentCredentials = (): DockerRegistryCredentials => {
-  const explicit = environmentCredentials("GHCR_USERNAME", "GHCR_TOKEN");
-  const hasExplicitCredentials = Boolean(explicit.username || explicit.token);
-  if (hasExplicitCredentials) return explicit;
-
-  return environmentCredentials("GITHUB_ACTOR", "GITHUB_TOKEN");
+export const resolveRegistryImage = (packageName: string): DockerRegistryImage => {
+  const { host, name } = dockerImageSource(packageName);
+  const bareHost = !packageName.includes("/") && isRegistryHost(packageName);
+  const supported = host === DOCKER_HUB_HOST || host === GHCR_HOST;
+  const unsupported = bareHost || !name || !supported;
+  if (unsupported) {
+    throw new Error(`Unsupported Docker registry for ${packageName}; use Docker Hub or GHCR`);
+  }
+  const registry = host === GHCR_HOST ? "ghcr" : "docker-hub";
+  return { displayName: packageName, host, name, registry };
 };
-
-const isRegistryHost = (value: string): boolean => /[.:]/.test(value) || value === "localhost";
 
 export const dockerImageSource = (
   packageName: string,
@@ -117,21 +78,6 @@ export const dockerImageSource = (
   const name = path.includes("/") ? path : `${DOCKER_HUB_LIBRARY}/${path}`;
   return { host: DOCKER_HUB_HOST, name };
 };
-
-export const resolveRegistryImage = (packageName: string): DockerRegistryImage => {
-  const { host, name } = dockerImageSource(packageName);
-  const bareHost = !packageName.includes("/") && isRegistryHost(packageName);
-  const supported = host === DOCKER_HUB_HOST || host === GHCR_HOST;
-  const unsupported = bareHost || !name || !supported;
-  if (unsupported) {
-    throw new Error(`Unsupported Docker registry for ${packageName}; use Docker Hub or GHCR`);
-  }
-  const registry = host === GHCR_HOST ? "ghcr" : "docker-hub";
-  return { displayName: packageName, host, name, registry };
-};
-
-const encodedRepository = (name: string): string =>
-  name.split("/").map(encodeURIComponent).join("/");
 
 export const tagsUrl = (image: DockerRegistryImage): string => {
   const repository = encodedRepository(image.name);
@@ -159,19 +105,6 @@ export const basicAuthorization = (credentials: DockerRegistryCredentials): stri
   return `Basic ${value}`;
 };
 
-const authAttributes = (value: string): Record<string, string> =>
-  value.split(",").reduce<Record<string, string>>((attributes, item) => {
-    const separator = item.indexOf("=");
-    if (separator < 1) return attributes;
-
-    const name = item.slice(0, separator).trim();
-    const rawValue = item.slice(separator + 1).trim();
-    const hasQuotes = rawValue.startsWith('"') && rawValue.endsWith('"');
-    const isNamedQuotedValue = Boolean(name && hasQuotes);
-    if (isNamedQuotedValue) attributes[name] = rawValue.slice(1, -1);
-    return attributes;
-  }, {});
-
 export const parseAuthChallenge = (header: string | null): DockerAuthChallenge => {
   if (!header) throw new Error("Docker registry did not provide a Bearer authentication challenge");
   const scheme = header?.slice(0, DOCKER_BEARER_PREFIX.length).toLowerCase();
@@ -191,28 +124,6 @@ export const parseAuthChallenge = (header: string | null): DockerAuthChallenge =
   return { realm, service };
 };
 
-const parseDockerUrl = (value: string, base: string | undefined, message: string): URL => {
-  try {
-    if (base) return new URL(value, base);
-    return new URL(value);
-  } catch {
-    throw new Error(message);
-  }
-};
-
-const trustedAuthUrl = (image: DockerRegistryImage, realm: string): URL => {
-  const errorMessage = `Untrusted Docker authentication URL for ${image.displayName}`;
-  const url = parseDockerUrl(realm, undefined, errorMessage);
-  const host = image.host as keyof typeof DOCKER_AUTH_HOSTS;
-  const allowedHosts = DOCKER_AUTH_HOSTS[host];
-  const hasTrustedHost = allowedHosts?.has(url.hostname);
-  const hasCredentials = Boolean(url.username || url.password);
-  const isTrusted = url.protocol === "https:" && hasTrustedHost && !hasCredentials;
-  if (!isTrusted) throw new Error(errorMessage);
-
-  return url;
-};
-
 export const authenticationUrl = (
   image: DockerRegistryImage,
   challenge: DockerAuthChallenge,
@@ -223,42 +134,6 @@ export const authenticationUrl = (
   const scopeQuery = `scope=${encodeURIComponent(scope)}`;
   const separator = url.search ? "&" : "?";
   return `${url.toString()}${separator}${serviceQuery}&${scopeQuery}`;
-};
-
-const responseStatus = (response: Response): string => {
-  if (!response.statusText) return response.status.toString();
-  return `${response.status} ${response.statusText}`;
-};
-
-export const isAuthenticationFailure = (response: Response): boolean =>
-  response.status === 401 || response.status === 403;
-
-export const isTransientRegistryFailure = (response: Response): boolean =>
-  DOCKER_TRANSIENT_REGISTRY_STATUSES.has(response.status);
-
-const readRegistryJson = async (response: Response, message: string): Promise<unknown> => {
-  try {
-    return await response.json();
-  } catch {
-    throw new Error(message);
-  }
-};
-
-export const assertRegistryResponse = (response: Response, image: DockerRegistryImage): void => {
-  if (response.ok) return;
-  if (isAuthenticationFailure(response)) {
-    throw new Error(`Docker registry authentication failed for ${image.displayName}`);
-  }
-  if (response.status === 404) {
-    throw new Error(`Docker image not found: ${image.displayName}`);
-  }
-  if (response.status === 429) {
-    throw new Error(`Docker registry rate limit exceeded for ${image.displayName}`);
-  }
-
-  throw new Error(
-    `Docker registry request failed for ${image.displayName}: ${responseStatus(response)}`,
-  );
 };
 
 export const readRegistryToken = async (
@@ -292,12 +167,28 @@ export const readTags = async (
   return body.tags.filter((tag): tag is string => typeof tag === "string");
 };
 
-const nextLinkMatch = (link: string | null): RegExpMatchArray | null => {
-  if (!link) return null;
-  const quoted = link.match(DOCKER_PATTERNS.NEXT_LINK);
-  if (quoted) return quoted;
-  return link.match(DOCKER_PATTERNS.NEXT_LINK_UNQUOTED);
+export const assertRegistryResponse = (response: Response, image: DockerRegistryImage): void => {
+  if (response.ok) return;
+  if (isAuthenticationFailure(response)) {
+    throw new Error(`Docker registry authentication failed for ${image.displayName}`);
+  }
+  if (response.status === 404) {
+    throw new Error(`Docker image not found: ${image.displayName}`);
+  }
+  if (response.status === 429) {
+    throw new Error(`Docker registry rate limit exceeded for ${image.displayName}`);
+  }
+
+  throw new Error(
+    `Docker registry request failed for ${image.displayName}: ${responseStatus(response)}`,
+  );
 };
+
+export const isAuthenticationFailure = (response: Response): boolean =>
+  response.status === 401 || response.status === 403;
+
+export const isTransientRegistryFailure = (response: Response): boolean =>
+  DOCKER_TRANSIENT_REGISTRY_STATUSES.has(response.status);
 
 export const nextTagsUrl = (
   response: Response,
@@ -322,40 +213,6 @@ export const nextTagsUrl = (
   return next.toString();
 };
 
-const parseVersionTag = (name: string): DockerVersionTag | null => {
-  const match = name.match(DOCKER_PATTERNS.VERSION_TAG);
-  if (!match) return null;
-
-  const parts = match[2].split(".").map(Number);
-  return {
-    name,
-    parts,
-    prefix: match[1],
-    specificity: parts.length,
-    suffix: match[4],
-  };
-};
-
-const compareVersionTags = (left: DockerVersionTag, right: DockerVersionTag): number => {
-  const index = left.parts.findIndex((part, partIndex) => part !== right.parts[partIndex]);
-  if (index === -1) return right.specificity - left.specificity;
-
-  const rightPart = right.parts[index] || 0;
-  const leftPart = left.parts[index] || 0;
-  return rightPart - leftPart;
-};
-
-const matchingVersionTag = (
-  candidate: DockerVersionTag | null,
-  current: DockerVersionTag,
-): candidate is DockerVersionTag => {
-  if (!candidate) return false;
-  const hasCompatibleSpecificity = candidate.specificity >= current.specificity;
-  const hasMatchingFormat =
-    candidate.prefix === current.prefix && candidate.suffix === current.suffix;
-  return hasCompatibleSpecificity && hasMatchingFormat;
-};
-
 export const assertResolvableTag = (packageName: string, version: string): void => {
   if (parseVersionTag(version)) return;
   throw new Error(`Docker cannot safely resolve mutable tag ${packageName}:${version}`);
@@ -377,77 +234,12 @@ export const latestCompatibleTag = (
   throw new Error(`No compatible Docker tags found for ${packageName}:${currentVersion}`);
 };
 
-const appendDependencyVersion = (manifest: DependencyManifest, image: DockerImage): void => {
-  const dependencyVersions = manifest.dependencyVersions || {};
-  const currentVersions = dependencyVersions[image.name] || [];
-  dependencyVersions[image.name] = currentVersions.concat(image.version);
-  manifest.dependencyVersions = dependencyVersions;
-  manifest.dependencies[image.name] = image.version;
-};
-
-const resolveDockerArgument = (image: DockerImage, args: DockerArguments) => {
-  const reference = dockerArgumentReference(image.version);
-  if (!reference) return null;
-  const value = args[reference.name];
-  if (!value) return null;
-  const version = `${reference.prefix}${value}${reference.suffix}`;
-  return { name: image.name, version, reference };
-};
-
-const argumentValueForVersion = (
-  version: string,
-  reference: DockerArgumentReference,
-): string | null => {
-  const hasPrefix = version.startsWith(reference.prefix);
-  const hasSuffix = version.endsWith(reference.suffix);
-  const hasValidVersionFormat = hasPrefix && hasSuffix;
-  if (!hasValidVersionFormat) return null;
-
-  const suffixStart = reference.suffix ? -reference.suffix.length : undefined;
-  return version.slice(reference.prefix.length, suffixStart) || null;
-};
-
-const readDockerFromLine = (line: string) => {
-  const match = line.match(DOCKER_PATTERNS.FROM_LINE);
-  if (!match) return null;
-  if (match[3].trimStart().startsWith("@")) return null;
-  const image = splitDockerImage(match[2]);
-  if (hasDockerVariable(image.name)) return null;
-  if (isScratchImage(image)) return null;
-  return { image, match };
-};
-
 export const readDockerArguments = (lines: string[]): DockerArguments =>
   lines.reduce((args, line) => {
     const argument = readDockerArgument(line);
     if (argument) args[argument.name] = argument.value;
     return args;
   }, {} as DockerArguments);
-
-const targetVersionFor = (
-  image: DockerImage,
-  dependencies: Record<string, string>,
-  resolvedDependencyVersions?: ResolvedDependencyVersions,
-): string | undefined =>
-  resolvedDependencyVersions?.[image.name]?.[image.version] || dependencies[image.name];
-
-const requestedArgumentUpdate = (
-  line: string,
-  args: DockerArguments,
-  dependencies: Record<string, string>,
-  resolvedDependencyVersions?: ResolvedDependencyVersions,
-): readonly [string, string] | null => {
-  const from = readDockerFromLine(line);
-  if (!from) return null;
-  const image = resolveDockerArgument(from.image, args);
-  if (!image) return null;
-  const { reference } = image;
-  const version = targetVersionFor(image, dependencies, resolvedDependencyVersions);
-  if (!version) return null;
-
-  const argumentValue = argumentValueForVersion(version, reference);
-  return argumentValue ? [reference.name, argumentValue] : null;
-};
 
 export const collectArgumentUpdates = (
   lines: string[],
@@ -498,7 +290,7 @@ export const updateDockerFromLine = (
 };
 
 export const parseManifest = (filePath: string, content: string): DependencyManifest => {
-  const manifest = emptyManifest(filePath);
+  const manifest = { filePath, dependencies: {}, dependencyVersions: {} };
   const args: DockerArguments = {};
 
   content.split("\n").forEach((line) => {
@@ -510,8 +302,200 @@ export const parseManifest = (filePath: string, content: string): DependencyMani
     const image = hasDockerVariable(from.image.version)
       ? resolveDockerArgument(from.image, args)
       : from.image;
-    if (image?.version) appendDependencyVersion(manifest, image);
+    if (image?.version) appendDependencyVersion(manifest, image.name, image.version);
   });
 
   return manifest;
 };
+
+const parseVersionTag = (name: string): DockerVersionTag | null => {
+  const match = name.match(DOCKER_PATTERNS.VERSION_TAG);
+  if (!match) return null;
+
+  const parts = match[2].split(".").map(Number);
+  return {
+    name,
+    parts,
+    prefix: match[1],
+    specificity: parts.length,
+    suffix: match[4],
+  };
+};
+
+const compareVersionTags = (left: DockerVersionTag, right: DockerVersionTag): number => {
+  const index = left.parts.findIndex((part, partIndex) => part !== right.parts[partIndex]);
+  if (index === -1) return right.specificity - left.specificity;
+
+  const rightPart = right.parts[index] || 0;
+  const leftPart = left.parts[index] || 0;
+  return rightPart - leftPart;
+};
+
+const matchingVersionTag = (
+  candidate: DockerVersionTag | null,
+  current: DockerVersionTag,
+): candidate is DockerVersionTag => {
+  if (!candidate) return false;
+  const hasCompatibleSpecificity = candidate.specificity >= current.specificity;
+  const hasMatchingFormat =
+    candidate.prefix === current.prefix && candidate.suffix === current.suffix;
+  return hasCompatibleSpecificity && hasMatchingFormat;
+};
+
+const trustedAuthUrl = (image: DockerRegistryImage, realm: string): URL => {
+  const errorMessage = `Untrusted Docker authentication URL for ${image.displayName}`;
+  const url = parseDockerUrl(realm, undefined, errorMessage);
+  const host = image.host as keyof typeof DOCKER_AUTH_HOSTS;
+  const allowedHosts = DOCKER_AUTH_HOSTS[host];
+  const hasTrustedHost = allowedHosts?.has(url.hostname);
+  const hasCredentials = Boolean(url.username || url.password);
+  const isTrusted = url.protocol === "https:" && hasTrustedHost && !hasCredentials;
+  if (!isTrusted) throw new Error(errorMessage);
+
+  return url;
+};
+
+const parseDockerUrl = (value: string, base: string | undefined, message: string): URL => {
+  try {
+    if (base) return new URL(value, base);
+    return new URL(value);
+  } catch {
+    throw new Error(message);
+  }
+};
+
+const responseStatus = (response: Response): string => {
+  if (!response.statusText) return response.status.toString();
+  return `${response.status} ${response.statusText}`;
+};
+
+const readRegistryJson = async (response: Response, message: string): Promise<unknown> => {
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(message);
+  }
+};
+
+const nextLinkMatch = (link: string | null): RegExpMatchArray | null => {
+  if (!link) return null;
+  const quoted = link.match(DOCKER_PATTERNS.NEXT_LINK);
+  if (quoted) return quoted;
+  return link.match(DOCKER_PATTERNS.NEXT_LINK_UNQUOTED);
+};
+
+const requestedArgumentUpdate = (
+  line: string,
+  args: DockerArguments,
+  dependencies: Record<string, string>,
+  resolvedDependencyVersions?: ResolvedDependencyVersions,
+): readonly [string, string] | null => {
+  const from = readDockerFromLine(line);
+  if (!from) return null;
+  const image = resolveDockerArgument(from.image, args);
+  if (!image) return null;
+  const { reference } = image;
+  const version = targetVersionFor(image, dependencies, resolvedDependencyVersions);
+  if (!version) return null;
+
+  const argumentValue = argumentValueForVersion(version, reference);
+  return argumentValue ? [reference.name, argumentValue] : null;
+};
+
+const targetVersionFor = (
+  image: DockerImage,
+  dependencies: Record<string, string>,
+  resolvedDependencyVersions?: ResolvedDependencyVersions,
+): string | undefined =>
+  resolvedDependencyVersions?.[image.name]?.[image.version] || dependencies[image.name];
+
+const resolveDockerArgument = (image: DockerImage, args: DockerArguments) => {
+  const reference = dockerArgumentReference(image.version);
+  if (!reference) return null;
+  const value = args[reference.name];
+  if (!value) return null;
+  const version = `${reference.prefix}${value}${reference.suffix}`;
+  return { name: image.name, version, reference };
+};
+
+const argumentValueForVersion = (
+  version: string,
+  reference: DockerArgumentReference,
+): string | null => {
+  const hasPrefix = version.startsWith(reference.prefix);
+  const hasSuffix = version.endsWith(reference.suffix);
+  const hasValidVersionFormat = hasPrefix && hasSuffix;
+  if (!hasValidVersionFormat) return null;
+
+  const suffixStart = reference.suffix ? -reference.suffix.length : undefined;
+  return version.slice(reference.prefix.length, suffixStart) || null;
+};
+
+const readDockerFromLine = (line: string) => {
+  const match = line.match(DOCKER_PATTERNS.FROM_LINE);
+  if (!match) return null;
+  if (match[3].trimStart().startsWith("@")) return null;
+  const image = splitDockerImage(match[2]);
+  if (hasDockerVariable(image.name)) return null;
+  if (isScratchImage(image)) return null;
+  return { image, match };
+};
+
+const dockerArgumentReference = (value: string): DockerArgumentReference | null => {
+  const match = value.match(DOCKER_PATTERNS.ARG_REFERENCE);
+  if (!match) return null;
+
+  const matchIndex = match.index || 0;
+  const prefix = value.slice(0, matchIndex);
+  const suffix = value.slice(matchIndex + match[0].length);
+  const remainingValue = `${prefix}${suffix}`;
+  if (remainingValue.includes("$")) return null;
+
+  const name = match[1] || match[2];
+  return name ? { name, prefix, suffix } : null;
+};
+
+const splitDockerImage = (image: string): DockerImage => {
+  const lastSlash = image.lastIndexOf("/");
+  const lastColon = image.lastIndexOf(":");
+  const hasTag = lastColon > lastSlash;
+
+  if (!hasTag) {
+    const imageSpec = { name: image, version: "latest" };
+    return imageSpec;
+  }
+
+  const name = image.slice(0, lastColon);
+  const version = image.slice(lastColon + 1);
+  const imageSpec = { name, version };
+  return imageSpec;
+};
+
+const isScratchImage = (image: DockerImage): boolean => image.name === "scratch";
+
+const hasDockerVariable = (image: string): boolean => image.includes("$");
+
+const readDockerArgument = (line: string): DockerArgument | null => {
+  const match = line.match(DOCKER_PATTERNS.ARG_LINE);
+  if (!match) return null;
+
+  return { name: match[2], value: match[5] };
+};
+
+const isRegistryHost = (value: string): boolean => /[.:]/.test(value) || value === "localhost";
+
+const encodedRepository = (name: string): string =>
+  name.split("/").map(encodeURIComponent).join("/");
+
+const authAttributes = (value: string): Record<string, string> =>
+  value.split(",").reduce<Record<string, string>>((attributes, item) => {
+    const separator = item.indexOf("=");
+    if (separator < 1) return attributes;
+
+    const name = item.slice(0, separator).trim();
+    const rawValue = item.slice(separator + 1).trim();
+    const hasQuotes = rawValue.startsWith('"') && rawValue.endsWith('"');
+    const isNamedQuotedValue = Boolean(name && hasQuotes);
+    if (isNamedQuotedValue) attributes[name] = rawValue.slice(1, -1);
+    return attributes;
+  }, {});

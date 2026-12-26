@@ -12,9 +12,41 @@ import {
   PYTHON_MANIFEST_FILES,
   PYTHON_PACKAGE_MANAGERS,
 } from "./constants";
-import type { LanguageDetectionResult } from "./types";
+import type { DependencyManifest, LanguageDetectionResult } from "./types";
 import { parseJSON } from "../config/utils";
 import type { ProviderLanguage } from "../types";
+
+export interface MutableManifest extends DependencyManifest {
+  dependencyVersions?: Record<string, string[]>;
+}
+
+const manifestLanguages = new Map(
+  Object.entries({
+    [MANIFEST_FILES.GO_MOD]: LANGUAGES.GO,
+    [MANIFEST_FILES.CARGO_TOML]: LANGUAGES.RUST,
+    [MANIFEST_FILES.GEMFILE]: LANGUAGES.RUBY,
+    [MANIFEST_FILES.GEMS_RB]: LANGUAGES.RUBY,
+    [MANIFEST_FILES.DOCKERFILE]: LANGUAGES.DOCKER,
+    [MANIFEST_FILES.HELM_CHART]: LANGUAGES.HELM,
+    [MANIFEST_FILES.HELM_VALUES_YAML]: LANGUAGES.HELM,
+    [MANIFEST_FILES.HELM_VALUES_YML]: LANGUAGES.HELM,
+    [MANIFEST_FILES.KUSTOMIZATION_YAML]: LANGUAGES.KUSTOMIZE,
+    [MANIFEST_FILES.KUSTOMIZATION_YML]: LANGUAGES.KUSTOMIZE,
+  } as const),
+);
+
+export const appendDependencyVersion = (
+  manifest: MutableManifest,
+  name: string,
+  version: string,
+): void => {
+  manifest.dependencyVersions ??= {};
+  const versions = manifest.dependencyVersions;
+  if (!Object.hasOwn(versions, name)) versions[name] = [];
+  const current = versions[name];
+  current[current.length] = version;
+  manifest.dependencies[name] = version;
+};
 
 export const detectNodePackageManager = (rootDir: string): string => {
   const packageManagerField = readNodePackageManagerField(rootDir);
@@ -67,21 +99,6 @@ export const isPoetryPyproject = (filePath: string): boolean => {
   }
 };
 
-const manifestLanguages = new Map(
-  Object.entries({
-    [MANIFEST_FILES.GO_MOD]: LANGUAGES.GO,
-    [MANIFEST_FILES.CARGO_TOML]: LANGUAGES.RUST,
-    [MANIFEST_FILES.GEMFILE]: LANGUAGES.RUBY,
-    [MANIFEST_FILES.GEMS_RB]: LANGUAGES.RUBY,
-    [MANIFEST_FILES.DOCKERFILE]: LANGUAGES.DOCKER,
-    [MANIFEST_FILES.HELM_CHART]: LANGUAGES.HELM,
-    [MANIFEST_FILES.HELM_VALUES_YAML]: LANGUAGES.HELM,
-    [MANIFEST_FILES.HELM_VALUES_YML]: LANGUAGES.HELM,
-    [MANIFEST_FILES.KUSTOMIZATION_YAML]: LANGUAGES.KUSTOMIZE,
-    [MANIFEST_FILES.KUSTOMIZATION_YML]: LANGUAGES.KUSTOMIZE,
-  } as const),
-);
-
 export const languageForManifestName = (name: string) => {
   if (name.endsWith(".tf")) return LANGUAGES.TERRAFORM;
   return manifestLanguages.get(name);
@@ -107,6 +124,19 @@ export const detectPrimaryLanguage = (rootDir: string): LanguageDetectionResult 
 
 export const detectLanguage = (rootDir: string): LanguageDetectionResult[] =>
   Array.from(detectedLanguages(rootDir));
+
+export const parsePackageManagerField = (content: string): string => {
+  if (!content) return "";
+  const manager = parseJSON(content)?.packageManager;
+  if (typeof manager !== "string") return "";
+  return manager;
+};
+
+export const isKubernetesManifest = (file: string): boolean =>
+  isYamlFile(file) && KUBERNETES_DIRECTORIES.some((dir) => file.startsWith(`${dir}/`));
+
+export const isYamlFile = (file: string): boolean =>
+  file.endsWith(".yml") || file.endsWith(".yaml");
 
 function* detectedLanguages(rootDir: string): Generator<LanguageDetectionResult, null> {
   const { NODEJS, GO, RUST, RUBY, PYTHON, COMPOSE } = LANGUAGES;
@@ -159,13 +189,6 @@ const hasAnyFile = (rootDir: string, files: readonly string[]): boolean =>
 const isCondaManifestFile = (manifestName: string): boolean =>
   CONDA_MANIFEST_FILES.some((name) => name === manifestName);
 
-export const parsePackageManagerField = (content: string): string => {
-  if (!content) return "";
-  const manager = parseJSON(content)?.packageManager;
-  if (typeof manager !== "string") return "";
-  return manager;
-};
-
 const readNodePackageManagerField = (rootDir: string): string | undefined => {
   const path = join(rootDir, MANIFEST_FILES.PACKAGE_JSON);
   if (!existsSync(path)) return;
@@ -177,12 +200,6 @@ const readNodePackageManagerField = (rootDir: string): string | undefined => {
     return undefined;
   }
 };
-
-export const isYamlFile = (file: string): boolean =>
-  file.endsWith(".yml") || file.endsWith(".yaml");
-
-export const isKubernetesManifest = (file: string): boolean =>
-  isYamlFile(file) && KUBERNETES_DIRECTORIES.some((dir) => file.startsWith(`${dir}/`));
 
 const hasGithubWorkflow = (rootDir: string): boolean => {
   const workflowDir = join(rootDir, ".github", "workflows");

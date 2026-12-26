@@ -19,6 +19,8 @@ import {
 
 export type { GitHubActionsProviderOptions } from "../types";
 
+type BranchLabelLookup = (name: string, target: string, ref: string) => string | undefined;
+
 export const capabilities = {
   supportsLatestResolution: true,
   supportsPreciseMode: true,
@@ -33,31 +35,9 @@ export const defaultFetch: GitHubFetch = globalThis.fetch.bind(globalThis);
 export const actionRepository = (packageName: string): string =>
   packageName.split("/").slice(0, 2).map(encodeURIComponent).join("/");
 
-const versionLabelKey = (packageName: string, version: string): string => {
-  const repository = actionRepository(packageName);
-  return `${repository}@${version}`;
-};
-
 export const rememberVersionLabel = (packageName: string, version: string, label: string): void => {
   const key = versionLabelKey(packageName, version);
   resolvedVersionLabels.set(key, label);
-};
-
-const parseVersionTag = (name: string): ParsedVersionTag | null => {
-  const match = name.match(STABLE_VERSION_TAG);
-  if (!match) return null;
-
-  const versionParts = [match[1], match[2]?.slice(1), match[3]?.slice(1)];
-  const parts = versionParts.map((part) => Number(part || 0));
-  const specificity = versionParts.filter(Boolean).length;
-  return { name, parts, specificity };
-};
-
-const compareVersionTags = (left: ParsedVersionTag, right: ParsedVersionTag): number => {
-  const differenceIndex = left.parts.findIndex((part, index) => part !== right.parts[index]);
-  if (differenceIndex === -1) return right.specificity - left.specificity;
-
-  return right.parts[differenceIndex] - left.parts[differenceIndex];
 };
 
 export const latestStableTag = (tags: string[]): string | null => {
@@ -121,75 +101,6 @@ export const readCommitSha = async (response: Response): Promise<string | null> 
   return null;
 };
 
-const updateVersionComment = (suffix: string, label?: string): string => {
-  const hasSafeLabel = label && SAFE_VERSION_LABEL.test(label);
-  if (!hasSafeLabel) return suffix;
-
-  const hasComment = suffix.trim().length > 0;
-  if (!hasComment) return ` # ${label}`;
-  if (isNamedRef(label)) {
-    const currentRef = suffix.match(TRACKING_REF_COMMENT)?.[1];
-    if (currentRef === label) return suffix;
-    return ` # ${label}${suffix}`;
-  }
-  if (!VERSION_COMMENT.test(suffix)) return suffix;
-
-  return ` # ${label}`;
-};
-
-const isExternalAction = (name: string): boolean => {
-  if (name.startsWith("./")) return false;
-  if (name.startsWith("../")) return false;
-  if (name.startsWith("docker://")) return false;
-
-  return true;
-};
-
-const readUsesLine = (line: string) => {
-  const match = line.match(GITHUB_ACTIONS_PATTERNS.USES_LINE);
-  if (!match) return null;
-
-  const name = match[3];
-  if (!isExternalAction(name)) return null;
-
-  const version = match[4];
-  const ref = trackingRefForLine(version, match[6]);
-  return { name, version, ref, match };
-};
-
-const collectDependencyVersions = (actionRefs: GitHubActionRef[]): Record<string, string[]> => {
-  const versions = new Map<string, string[]>();
-  actionRefs.forEach(({ name, version }) => {
-    const current = versions.get(name);
-    if (current) current[current.length] = version;
-    else versions.set(name, [version]);
-  });
-  return Object.fromEntries(versions);
-};
-
-type BranchLabelLookup = (name: string, target: string, ref: string) => string | undefined;
-
-const targetLabelFor = (
-  labels: Record<string, string> | BranchLabelLookup,
-  { name, version, ref }: GitHubActionRef,
-  defaultVersion: string,
-): string | undefined => {
-  if (typeof labels === "function") return ref && labels(name, version, ref);
-  if (version === defaultVersion) return labels[name];
-  return undefined;
-};
-
-const explicitPinComment = (suffix: string, label?: string): string => {
-  const hasSafeLabel = label && SAFE_VERSION_LABEL.test(label);
-  if (hasSafeLabel) {
-    return suffix.replace(TRACKING_REF_COMMENT, ` # ${label}`);
-  }
-  const note = suffix.replace(TRACKING_REF_COMMENT, "");
-  const nextRef = note.match(TRACKING_REF_COMMENT)?.[1];
-  const wouldTrackNote = nextRef && isNamedRef(nextRef);
-  return wouldTrackNote ? note.replace("#", "##") : note;
-};
-
 export const updateGitHubActionsUsesLine = (
   line: string,
   dependencies: Record<string, string>,
@@ -206,6 +117,54 @@ export const updateGitHubActionsUsesLine = (
   const label = targetLabelFor(versionLabels, { name, version, ref }, dependencies[name]);
   const suffix = actionComment(action, version, resolved, label);
   return `${match[1]}${match[2]}${name}@${version}${match[5]}${suffix}`;
+};
+
+export const parseManifest = (filePath: string, content: string): DependencyManifest => {
+  const lastVersion = new Map<string, string>();
+  const versions = new Map<string, string[]>();
+  const refs = new Map<string, Map<string, string>>();
+  content.split("\n").forEach((line) => {
+    const action = readUsesLine(line);
+    if (!action) return;
+    const { name, version } = action;
+    lastVersion.set(name, version);
+    const current = versions.get(name);
+    if (current) current[current.length] = version;
+    else versions.set(name, [version]);
+    recordTrackingRef(refs, action);
+  });
+  const dependencies = Object.fromEntries(lastVersion);
+  const dependencyVersions = Object.fromEntries(versions);
+  const entries = Array.from(refs, ([name, values]) => [name, Object.fromEntries(values)]);
+  const dependencyRefs = Object.fromEntries(entries);
+  return { filePath, dependencies, dependencyVersions, dependencyRefs };
+};
+
+export const isNamedRef = (version: string): boolean => {
+  const hasSafeLabel = SAFE_VERSION_LABEL.test(version);
+  const isVersionRef = STABLE_VERSION_TAG.test(version) || VERSION_REF.test(version);
+  const isTrackingRef = hasSafeLabel && !isVersionRef && !isShaPinnedRef(version);
+  return isTrackingRef;
+};
+
+export const isShaPinnedRef = (version: string): boolean =>
+  (version.length === 40 || version.length === 64) &&
+  version
+    .toLowerCase()
+    .split("")
+    .every((char) => "0123456789abcdef".includes(char));
+
+const recordTrackingRef = (
+  refs: Map<string, Map<string, string>>,
+  { name, version, ref }: GitHubActionRef,
+): void => {
+  const references = refs.get(name) ?? new Map<string, string>();
+  const reference = ref || version;
+  const existing = references.get(version);
+  const hasConflict = existing && existing !== reference;
+  if (hasConflict) throw new Error(`Conflicting tracking refs for ${name}@${version}`);
+  references.set(version, reference);
+  refs.set(name, references);
 };
 
 const canUpdateRef = (current: string, version: string): boolean => {
@@ -230,33 +189,29 @@ const actionComment = (
   return updateVersionComment(match[6], label);
 };
 
-export const parseManifest = (filePath: string, content: string): DependencyManifest => {
-  const actionRefs = content.split("\n").map(readUsesLine);
-  const externalRefs = actionRefs.filter((action) => action !== null);
-  const entries = externalRefs.map(({ name, version }) => [name, version]);
-  const dependencies = Object.fromEntries(entries);
-  const dependencyVersions = collectDependencyVersions(externalRefs);
-  const dependencyRefs = collectDependencyRefs(externalRefs);
-
-  return { filePath, dependencies, dependencyVersions, dependencyRefs };
+const versionLabelKey = (packageName: string, version: string): string => {
+  const repository = actionRepository(packageName);
+  return `${repository}@${version}`;
 };
 
-const collectDependencyRefs = (actionRefs: GitHubActionRef[]): ResolvedDependencyVersions => {
-  const refs = new Map<string, Map<string, string>>();
-  actionRefs.forEach(({ name, version, ref }) => {
-    const references = refs.get(name) || new Map<string, string>();
-    const reference = ref || version;
-    const existing = references.get(version);
-    const hasConflict = existing && existing !== reference;
-    if (hasConflict) throw new Error(`Conflicting tracking refs for ${name}@${version}`);
-    references.set(version, reference);
-    refs.set(name, references);
-  });
-  const entries = Array.from(refs, ([name, references]) => {
-    const versions = Object.fromEntries(references);
-    return [name, versions];
-  });
-  return Object.fromEntries(entries);
+const readUsesLine = (line: string) => {
+  const match = line.match(GITHUB_ACTIONS_PATTERNS.USES_LINE);
+  if (!match) return null;
+
+  const name = match[3];
+  if (!isExternalAction(name)) return null;
+
+  const version = match[4];
+  const ref = trackingRefForLine(version, match[6]);
+  return { name, version, ref, match };
+};
+
+const isExternalAction = (name: string): boolean => {
+  if (name.startsWith("./")) return false;
+  if (name.startsWith("../")) return false;
+  if (name.startsWith("docker://")) return false;
+
+  return true;
 };
 
 const trackingRefForLine = (version: string, suffix: string): string | undefined => {
@@ -268,16 +223,56 @@ const trackingRefForLine = (version: string, suffix: string): string | undefined
   return undefined;
 };
 
-export const isNamedRef = (version: string): boolean => {
-  const hasSafeLabel = SAFE_VERSION_LABEL.test(version);
-  const isVersionRef = STABLE_VERSION_TAG.test(version) || VERSION_REF.test(version);
-  const isTrackingRef = hasSafeLabel && !isVersionRef && !isShaPinnedRef(version);
-  return isTrackingRef;
+const parseVersionTag = (name: string): ParsedVersionTag | null => {
+  const match = name.match(STABLE_VERSION_TAG);
+  if (!match) return null;
+
+  const versionParts = [match[1], match[2]?.slice(1), match[3]?.slice(1)];
+  const parts = versionParts.map((part) => Number(part || 0));
+  const specificity = versionParts.filter(Boolean).length;
+  return { name, parts, specificity };
 };
 
-export const isShaPinnedRef = (version: string): boolean =>
-  (version.length === 40 || version.length === 64) &&
-  version
-    .toLowerCase()
-    .split("")
-    .every((char) => "0123456789abcdef".includes(char));
+const compareVersionTags = (left: ParsedVersionTag, right: ParsedVersionTag): number => {
+  const differenceIndex = left.parts.findIndex((part, index) => part !== right.parts[index]);
+  if (differenceIndex === -1) return right.specificity - left.specificity;
+
+  return right.parts[differenceIndex] - left.parts[differenceIndex];
+};
+
+const updateVersionComment = (suffix: string, label?: string): string => {
+  const hasSafeLabel = label && SAFE_VERSION_LABEL.test(label);
+  if (!hasSafeLabel) return suffix;
+
+  const hasComment = suffix.trim().length > 0;
+  if (!hasComment) return ` # ${label}`;
+  if (isNamedRef(label)) {
+    const currentRef = suffix.match(TRACKING_REF_COMMENT)?.[1];
+    if (currentRef === label) return suffix;
+    return ` # ${label}${suffix}`;
+  }
+  if (!VERSION_COMMENT.test(suffix)) return suffix;
+
+  return ` # ${label}`;
+};
+
+const targetLabelFor = (
+  labels: Record<string, string> | BranchLabelLookup,
+  { name, version, ref }: GitHubActionRef,
+  defaultVersion: string,
+): string | undefined => {
+  if (typeof labels === "function") return ref && labels(name, version, ref);
+  if (version === defaultVersion) return labels[name];
+  return undefined;
+};
+
+const explicitPinComment = (suffix: string, label?: string): string => {
+  const hasSafeLabel = label && SAFE_VERSION_LABEL.test(label);
+  if (hasSafeLabel) {
+    return suffix.replace(TRACKING_REF_COMMENT, ` # ${label}`);
+  }
+  const note = suffix.replace(TRACKING_REF_COMMENT, "");
+  const nextRef = note.match(TRACKING_REF_COMMENT)?.[1];
+  const wouldTrackNote = nextRef && isNamedRef(nextRef);
+  return wouldTrackNote ? note.replace("#", "##") : note;
+};
