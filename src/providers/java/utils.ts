@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { readTomlAssignment } from "../toml";
 import type {
   DependencyManifest,
   ResolvedDependencyVersions,
@@ -46,10 +47,9 @@ export const readMetadataVersions = (xml: string, coordinate: string): string[] 
   const artifact = xmlChild(root, "artifactId")?.value;
   const mismatch = group + ":" + artifact !== coordinate;
   const lists = xmlChildren(root, "versioning/versions");
-  const versions = lists[0]?.children ?? [];
+  const versions = lists.length === 1 ? lists[0].children : [];
   const malformed = versions.some((item) => item.name !== "version" || !item.value);
-  const missing = lists.length !== 1 || !versions.length;
-  const invalid = mismatch || missing || malformed;
+  const invalid = mismatch || !versions.length || malformed;
   if (invalid) throw new Error("Invalid Maven metadata for " + coordinate);
   return versions.map(({ value }) => value);
 };
@@ -174,9 +174,16 @@ const compareParts = (left: string, right: string, manager: JavaManager): number
   if (numeric) return Number(BigInt(left) - BigInt(right));
   if (a) return 1;
   if (b) return -1;
-  const gradle = manager === "gradle";
-  const ranks = gradle ? GRADLE_QUALIFIER_RANKS : VERSION_QUALIFIER_RANKS;
-  const fallback = gradle ? 0 : 8;
+  if (manager === "gradle") return compareQualifiers(left, right, GRADLE_QUALIFIER_RANKS, 0);
+  return compareQualifiers(left, right, VERSION_QUALIFIER_RANKS, 8);
+};
+
+const compareQualifiers = (
+  left: string,
+  right: string,
+  ranks: Record<string, number>,
+  fallback: number,
+) => {
   const rankA = ranks[left.toLowerCase()] ?? fallback;
   const rankB = ranks[right.toLowerCase()] ?? fallback;
   if (rankA !== rankB) return rankA - rankB;
@@ -282,65 +289,60 @@ const mavenOccurrence = (
   properties: MavenProperties,
   dev: boolean,
 ): JavaVersionOccurrence[] => {
-  const fallback = element.name === "plugin" ? MAVEN_DEFAULT_PLUGIN_GROUP : "";
-  const group = xmlChild(element, "groupId")?.value ?? fallback;
-  const artifact = xmlChild(element, "artifactId")?.value;
+  const name = mavenCoordinate(element);
+  if (!name) return [];
   const declared = xmlChild(element, "version");
-  const coordinate = isCoordinatePart(group) && isCoordinatePart(artifact);
-  const supported = coordinate && declared;
-  if (!supported) return [];
+  if (!declared) return [];
   const property = JAVA_PATTERNS.PROPERTY_REFERENCE.exec(declared.value)?.[1];
   const version = property ? properties.get(property) : declared;
-  const literal = version && isLiteralVersion(version.value);
-  if (!literal) return [];
+  if (!version) return [];
+  if (!isLiteralVersion(version.value)) return [];
   const { value, start, end } = version;
-  const scope = xmlChild(element, "scope")?.value ?? "";
-  const development = dev || MAVEN_DEV_SCOPES.has(scope);
-  const section = development ? "devDependencies" : "dependencies";
-  const name = group + ":" + artifact;
+  const section = mavenSection(element, dev);
   const parent = element.name === "parent";
   return [{ name, section, value, start, end, property, parent, reference: declared.start }];
 };
 
+const mavenCoordinate = (element: XmlElement) => {
+  const fallback = element.name === "plugin" ? MAVEN_DEFAULT_PLUGIN_GROUP : "";
+  const group = xmlChild(element, "groupId")?.value ?? fallback;
+  const artifact = xmlChild(element, "artifactId")?.value;
+  return coordinate(group, artifact);
+};
+
+const mavenSection = (element: XmlElement, dev: boolean) => {
+  if (dev) return "devDependencies";
+  const scope = xmlChild(element, "scope")?.value ?? "";
+  return MAVEN_DEV_SCOPES.has(scope) ? "devDependencies" : "dependencies";
+};
+
 const identity = (element?: XmlElement, parent?: XmlElement) => {
   if (!element) return undefined;
-  const group = xmlChild(element, "groupId") ?? (parent && xmlChild(parent, "groupId"));
-  const version = xmlChild(element, "version") ?? (parent && xmlChild(parent, "version"));
+  const group = xmlChild(element, "groupId") ?? xmlChild(parent, "groupId");
+  const version = xmlChild(element, "version") ?? xmlChild(parent, "version");
   const artifact = xmlChild(element, "artifactId");
   const known = group && version && artifact;
   if (!known) return undefined;
   return [group.value, artifact.value, version.value].join(":");
 };
 
-const readXml = (text: string, root: string): XmlElement => {
+const assertXmlEncoding = (text: string) => {
   const encoding = /^\s*<\?xml\s+[^?]*encoding\s*=\s*["']([^"']+)/i.exec(text)?.[1];
   const unsupported = encoding && !/^utf-?8$/i.test(encoding);
   if (unsupported) throw new Error("Unsupported XML encoding " + encoding);
+};
+
+const readXml = (text: string, root: string): XmlElement => {
+  assertXmlEncoding(text);
   const invalid = new Error("Malformed XML " + root);
   const document: XmlElement = { name: "", start: 0, end: 0, value: "", children: [] };
   const stack = [document];
   let offset = 0;
   for (const token of text.matchAll(MAVEN_XML_TOKEN)) {
-    const [tag, closing, name, empty] = token;
-    const parent = stack.at(-1)!;
     const raw = text.slice(offset, token.index);
-    const outside = parent === document && raw.trim();
-    const malformed = /</.test(raw) || outside;
+    const malformed = stack.length === 1 ? /\S/.test(raw) : /</.test(raw);
     if (malformed) throw invalid;
-    offset = token.index + tag.length;
-    if (!name) continue;
-    if (closing) {
-      if (parent.name !== name) throw invalid;
-      const body = text.slice(parent.start, token.index);
-      parent.value = parent.children.length ? "" : body.trim();
-      parent.start += body.length - body.trimStart().length;
-      parent.end = parent.start + parent.value.length;
-      stack.length--;
-      continue;
-    }
-    const child: XmlElement = { name, start: offset, end: offset, value: "", children: [] };
-    parent.children[parent.children.length] = child;
-    if (!empty) stack[stack.length] = child;
+    offset = readXmlTag(text, token, stack, invalid);
   }
   const complete = stack.length === 1 && document.children.length === 1;
   const element = xmlChild(document, root);
@@ -349,11 +351,31 @@ const readXml = (text: string, root: string): XmlElement => {
   return element;
 };
 
+const readXmlTag = (text: string, token: RegExpExecArray, stack: XmlElement[], invalid: Error) => {
+  const [tag, closing, name, empty] = token;
+  const offset = token.index + tag.length;
+  if (!name) return offset;
+  const parent = stack.at(-1)!;
+  if (closing) {
+    if (parent.name !== name) throw invalid;
+    const body = text.slice(parent.start, token.index);
+    parent.value = parent.children.length ? "" : body.trim();
+    parent.start += body.length - body.trimStart().length;
+    parent.end = parent.start + parent.value.length;
+    stack.length--;
+    return offset;
+  }
+  const child: XmlElement = { name, start: offset, end: offset, value: "", children: [] };
+  parent.children[parent.children.length] = child;
+  if (!empty) stack[stack.length] = child;
+  return offset;
+};
+
 const xmlChildren = (element: XmlElement, path: string): XmlElement[] =>
   path.split("/").reduce(descend, [element]);
 
-const xmlChild = (element: XmlElement, name: string): XmlElement | undefined =>
-  element.children.find((item) => item.name === name);
+const xmlChild = (element: XmlElement | undefined, name: string): XmlElement | undefined =>
+  element?.children.find((item) => item.name === name);
 
 const descend = (nodes: XmlElement[], tag: string): XmlElement[] =>
   nodes.flatMap((node) => matchingChildren(node, tag));
@@ -398,19 +420,20 @@ const catalogLibrary = (
   const notation = tomlString(entry);
   if (notation) return catalogNotation(notation);
   const fields = tomlFields(entry);
-  const group = fields.get("group")?.value;
-  const artifact = fields.get("name")?.value;
-  const module = fields.get("module")?.value;
-  const separate = isCoordinatePart(group) && isCoordinatePart(artifact);
-  const identified = module || separate;
-  if (!identified) return undefined;
-  const name = module ?? `${group}:${artifact}`;
+  const name = catalogCoordinate(fields);
+  if (!name) return;
   const property = fields.get("version.ref")?.value;
   const version = property ? versions.get(property) : fields.get("version");
-  const isVersioned = Boolean(version) && isLiteralVersion(version?.value ?? "");
-  const isPinned = isVersioned && JAVA_PATTERNS.COORDINATE.test(name);
-  if (!isPinned) return undefined;
-  return { ...(version as JavaVersionSpan), name, section: "dependencies", property };
+  if (!version) return;
+  if (!isLiteralVersion(version.value)) return;
+  return { ...version, name, section: "dependencies", property };
+};
+
+const catalogCoordinate = (fields: Map<string, JavaVersionSpan>) => {
+  const module = fields.get("module")?.value;
+  if (module === undefined)
+    return coordinate(fields.get("group")?.value, fields.get("name")?.value);
+  return JAVA_PATTERNS.COORDINATE.test(module) ? module : undefined;
 };
 
 const tomlEntries = (content: string): JavaManifestEntry[] => {
@@ -420,11 +443,11 @@ const tomlEntries = (content: string): JavaManifestEntry[] => {
     const line = match[0];
     const header = JAVA_PATTERNS.TOML_SECTION.exec(line);
     if (header) section = header[1].replace(/["'\s]/g, "");
-    const entry = JAVA_PATTERNS.TOML_ENTRY.exec(line);
+    const entry = readTomlAssignment(line, match.index);
     if (!entry) continue;
-    const key = entry[1].replace(/["'\s]/g, "");
-    const valueOffset = match.index + line.length - entry[2].length;
-    const value = entry[2].replace(JAVA_PATTERNS.TOML_COMMENT, (text, comment) =>
+    const { valueOffset } = entry;
+    const key = entry.key.replace(/["'\s]/g, "");
+    const value = entry.value.replace(JAVA_PATTERNS.TOML_COMMENT, (text, comment) =>
       comment ? "" : text,
     );
     entries[entries.length] = { section, key, value, valueOffset };
@@ -452,17 +475,20 @@ const tomlFields = (entry: JavaManifestEntry): Map<string, JavaVersionSpan> => {
 
 const catalogNotation = (notation: JavaVersionSpan): JavaVersionOccurrence | undefined => {
   const [groupId, artifactId, version, ...rest] = notation.value.split(":");
-  const hasCoordinate = isCoordinatePart(groupId) && isCoordinatePart(artifactId);
-  const isPlainNotation = hasCoordinate && rest.length === 0;
-  const isPinned = isPlainNotation && isLiteralVersion(version ?? "");
-  if (!isPinned) return undefined;
-  const start = notation.start + groupId.length + artifactId.length + 2;
-  const name = `${groupId}:${artifactId}`;
+  const name = coordinate(groupId, artifactId);
+  if (!name) return;
+  if (rest.length) return;
+  if (!isLiteralVersion(version ?? "")) return;
+  const start = notation.start + name.length + 1;
   return { value: version, start, end: notation.end, name, section: "dependencies" };
 };
 
-const isCoordinatePart = (value: string | undefined): value is string =>
-  JAVA_PATTERNS.COORDINATE_PART.test(value ?? "");
+const coordinate = (group?: string, artifact?: string): string | undefined => {
+  if (!group) return;
+  if (!artifact) return;
+  const name = `${group}:${artifact}`;
+  return JAVA_PATTERNS.COORDINATE.test(name) ? name : undefined;
+};
 
 const sectionEntries = (entries: JavaManifestEntry[], name: string): JavaManifestEntry[] =>
   entries.filter(({ section }) => section === name);
@@ -478,14 +504,18 @@ const collectGradleOccurrences = (content: string, kotlin: boolean): JavaVersion
     if (!isLiteralVersion(value)) continue;
     const end = match.index + text.length - 1 - suffix.length;
     const rest = content.slice(tokens.lastIndex);
-    const closing = opening ? JAVA_PATTERNS.GRADLE_END : JAVA_PATTERNS.GROOVY_END;
-    if (!closing.test(rest)) continue;
+    if (!isGradleCallEnd(rest, opening)) continue;
     const start = end - value.length;
     const development = /^(?:android)?test/i.test(configuration);
     const section = development ? "devDependencies" : "dependencies";
     occurrences[occurrences.length] = { name, value, section, start, end };
   }
   return occurrences;
+};
+
+const isGradleCallEnd = (rest: string, opening: string): boolean => {
+  const closing = opening ? JAVA_PATTERNS.GRADLE_END : JAVA_PATTERNS.GROOVY_END;
+  return closing.test(rest);
 };
 
 const commentEnd = (content: string, start: number, kotlin: boolean): number => {

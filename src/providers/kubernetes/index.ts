@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync } from "fs";
 import { LANGUAGES } from "../constants";
-import type { DependencyManifest, DependencyProvider } from "../types";
+import type { DependencyManifest, DependencyProvider, PackageFileContent } from "../types";
 import { isSafeImageName, manifestOnlyResolution, updateYamlImageLine } from "../infra";
 
-import { parseManifest, capabilities } from "./utils";
+import { extractPackageFile, capabilities } from "./utils";
 
 export class KubernetesProvider implements DependencyProvider {
   readonly language = LANGUAGES.KUBERNETES;
@@ -13,9 +13,13 @@ export class KubernetesProvider implements DependencyProvider {
     return manifestOnlyResolution("Kubernetes");
   }
 
-  readManifest(filePath: string): DependencyManifest {
+  readPackageFile(filePath: string): PackageFileContent {
     const content = readFileSync(filePath, "utf8");
-    return parseManifest(filePath, content);
+    return extractPackageFile(content, filePath);
+  }
+
+  readManifest(filePath: string): DependencyManifest {
+    return this.readPackageFile(filePath).manifest;
   }
 
   writeManifest(filePath: string, manifest: DependencyManifest): void {

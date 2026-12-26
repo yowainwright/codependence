@@ -120,16 +120,22 @@ const indexLocalParents = (
   rootDir: string,
 ): void => {
   while (source.parentId && source.parentPath && !projects.has(source.parentId)) {
-    const path = resolve(dirname(file), source.parentPath);
-    const candidate = getPathInfo(path)?.isDirectory ? resolve(path, "pom.xml") : path;
-    if (!getPathInfo(candidate)?.isFile) return;
-    file = realpathSync(candidate);
+    const candidate = localParentPath(file, source.parentPath);
+    if (!candidate) return;
+    file = candidate;
     if (!file.startsWith(realpathSync(rootDir) + sep)) return skipParentVersion(source);
     const parent = javaSource(file, readJavaFile(file));
     if (parent.projectId !== source.parentId) return;
     projects.set(source.parentId, parent);
     source = parent;
   }
+};
+
+const localParentPath = (file: string, parent: string) => {
+  const path = resolve(dirname(file), parent);
+  const candidate = getPathInfo(path)?.isDirectory ? resolve(path, "pom.xml") : path;
+  if (!getPathInfo(candidate)?.isFile) return;
+  return realpathSync(candidate);
 };
 
 const readJavaFile = (path: string): string => {

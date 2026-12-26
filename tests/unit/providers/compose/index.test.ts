@@ -40,7 +40,7 @@ const flowCollections = [
   "    environment: [\n      FOO=bar,\n      BAR=baz#value\n    ]",
   "    environment:\n      [\n        FOO=bar,\n        BAR=baz\n      ]",
   "    environment: [ # ] remains a comment\n      FOO=bar\n    ]",
-  '    command: [\n      "image: redis:1", # ] remains a comment\n      "echo \\"[literal]\\"",\n      \'echo \'\'[literal]\'\'\',\n      don\'t\n    ]',
+  "    command: [\n      \"image: redis:1\", # ] remains a comment\n      \"echo \\\"[literal]\\\"\",\n      'echo ''[literal]''',\n      don't\n    ]",
   '    x-meta: {\n      payload: [\n        {image: redis:1},\n        "[literal]"\n      ]\n    }',
   "    x-meta: &metadata {\n      image: redis:1\n    }",
   "    x-meta: !!map {image: redis:1} # retain this",
@@ -48,7 +48,10 @@ const flowCollections = [
 const malformedFlows = [
   { body: "    environment: [FOO=bar}", reason: "mismatched flow delimiter" },
   { body: "    environment: [\n      FOO=bar", reason: "unterminated flow collection" },
-  { body: '    command: [\n      "echo\n      image: redis:1\n    ]', reason: "multiline quoted scalars" },
+  {
+    body: '    command: [\n      "echo\n      image: redis:1\n    ]',
+    reason: "multiline quoted scalars",
+  },
 ];
 
 const composeProvider = () => {
@@ -70,6 +73,43 @@ test("extracts only service image tags and preserves repeated image versions", (
   assert.deepStrictEqual(manifest.dependencyVersions, {
     "registry.example:5000/team/web": ["1.2", "1.2-alpine"],
   });
+});
+
+test("keeps each Compose declaration independent of the legacy version maps", () => {
+  const { deps, manifest } = composeProvider().readPackageFile(path);
+  const depName = "registry.example:5000/team/web";
+  const registryUrls = ["https://registry.example:5000"];
+  const source = { depName, datasource: "docker", packageName: "team/web", registryUrls };
+  manifest.dependencies[depName] = "changed";
+  manifest.dependencyVersions[depName] = [];
+  assert.deepEqual(deps, [
+    { ...source, currentValue: "1.2", lineNumber: 5 },
+    { ...source, currentValue: "1.2-alpine", lineNumber: 12 },
+  ]);
+  assert.ok(Object.isFrozen(deps));
+  assert.ok(Object.isFrozen(deps[0]));
+  assert.ok(Object.isFrozen(deps[0].registryUrls));
+});
+
+test("a dotted image name without a slash retains its Docker Hub repository", () => {
+  writeFileSync(path, "services:\n  web:\n    image: my.app:1\n");
+  const { deps } = composeProvider().readPackageFile(path);
+  assert.equal(deps[0].packageName, "library/my.app");
+  assert.deepEqual(deps[0].registryUrls, ["https://registry-1.docker.io"]);
+});
+
+test("an unrelated chart leaves repeated Compose image reporting unchanged", async () => {
+  writeFileSync(join(root, "Chart.yaml"), "name: web\nversion: 1.0.0\n");
+  const preview = await checkFiles({
+    rootDir: root,
+    files: ["Chart.yaml", "compose.yaml"],
+    codependencies: [{ "registry.example:5000/team/web": "1.4" }],
+    dryRun: true,
+    silent: true,
+    format: "json",
+  });
+  assert.equal(preview?.length, 1);
+  assert.equal(readFileSync(path, "utf8"), content);
 });
 
 test("writing a parsed Compose manifest preserves its bytes and distinct tags", () => {

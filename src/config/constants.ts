@@ -1,6 +1,5 @@
 import { BUILTIN_MANAGERS, LANGUAGES, MANIFEST_FILES } from "../providers/constants";
 import type { ConfiguredManager } from "../types";
-import type { SplitState } from "./types";
 
 export const CONFIG_FILES = [
   MANIFEST_FILES.PACKAGE_JSON,
@@ -91,11 +90,3 @@ export const DEFAULT_MANAGER_FILES = Object.fromEntries(managerFiles) as Record<
   ConfiguredManager,
   readonly string[]
 >;
-
-export const SPLIT_INITIAL: SplitState = {
-  items: [],
-  quote: null,
-  braceDepth: 0,
-  bracketDepth: 0,
-  current: "",
-};

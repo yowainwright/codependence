@@ -1,21 +1,27 @@
 import { readFileSync } from "fs";
-import { SPLIT_INITIAL } from "./constants";
-import type { ParsedBlock, ParsedField, ParsedLine, SplitState } from "./types";
+import type { ParsedBlock, ParsedField, ParsedLine } from "./types";
 
-const isRecord = (value: unknown): value is Record<string, unknown> => {
-  const isObjectValue = typeof value === "object";
-  const isNullValue = value === null;
-  const isInvalidRecord = !isObjectValue || isNullValue;
-  if (isInvalidRecord) return false;
+export const isRecord = (value: unknown): value is Record<string, unknown> => {
+  const object = typeof value === "object" && value !== null;
+  if (!object) return false;
   return !Array.isArray(value);
 };
 
 const isQuoteCharacter = (value: string): boolean => value === '"' || value === "'";
 
-const togglesQuote = (character: string, previous?: string): boolean => {
-  const isUnescapedQuote = isQuoteCharacter(character) && previous !== "\\";
-  return isUnescapedQuote;
-};
+function* unquotedIndices(text: string) {
+  let quote = "";
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    const isQuote = isQuoteCharacter(char) && text[index - 1] !== "\\";
+    if (isQuote) {
+      const opening = quote || char;
+      quote = quote === char ? "" : opening;
+      continue;
+    }
+    if (!quote) yield index;
+  }
+}
 
 export class ConfigLoadError extends Error {
   constructor(filepath: string, message: string) {
@@ -34,28 +40,11 @@ export const parseJSON = (content: string): Record<string, unknown> | null => {
 };
 
 const stripComment = (line: string): string => {
-  let quote: string | null = null;
-
-  for (let index = 0; index < line.length; index++) {
-    const char = line[index];
-    const previous = line[index - 1];
-
-    const isQuoteToggle = togglesQuote(char, previous);
-    if (isQuoteToggle) {
-      if (quote === char) {
-        quote = null;
-      } else if (!quote) {
-        quote = char;
-      }
-    }
-
-    const isCommentStart = char === "#" && quote === null;
-    if (isCommentStart) {
-      const isSeparated = index === 0 || /\s/.test(previous);
-      if (isSeparated) return line.slice(0, index).trimEnd();
-    }
+  for (const index of unquotedIndices(line)) {
+    if (line[index] !== "#") continue;
+    const separated = index === 0 || /\s/.test(line[index - 1]);
+    if (separated) return line.slice(0, index).trimEnd();
   }
-
   return line;
 };
 
@@ -90,60 +79,36 @@ const unquote = (value: string): string => {
 };
 
 const findSeparator = (value: string): number => {
-  let quote: string | null = null;
-
-  for (let index = 0; index < value.length; index++) {
-    const char = value[index];
-    const previous = value[index - 1];
-
-    const isQuoteToggle = togglesQuote(char, previous);
-    if (isQuoteToggle) {
-      if (quote === char) {
-        quote = null;
-      } else if (!quote) {
-        quote = char;
-      }
-    }
-
-    const isSeparator = char === ":" && quote === null;
-    if (isSeparator) return index;
+  for (const index of unquotedIndices(value)) {
+    if (value[index] === ":") return index;
   }
-
   return -1;
 };
 
+const nestingDepth = (depth: number, char: string, pair: string): number => {
+  if (char === pair[0]) return depth + 1;
+  if (char === pair[1]) return depth - 1;
+  return depth;
+};
+
 const splitInlineArray = (value: string): string[] => {
-  const chars = Array.from(value);
-
-  const reduceChar = (state: SplitState, char: string, index: number): SplitState => {
-    const isQuoteChar = char === '"' || char === "'";
-    const togglesQuote = isQuoteChar && chars[index - 1] !== "\\";
-    const openedQuote = state.quote || char;
-    const closedQuote = state.quote === char ? null : openedQuote;
-    const quote = togglesQuote ? closedQuote : state.quote;
-
-    const isOpen = quote === null;
-    const braceDelta = isOpen ? Number(char === "{") - Number(char === "}") : 0;
-    const bracketDelta = isOpen ? Number(char === "[") - Number(char === "]") : 0;
-    const braceDepth = state.braceDepth + braceDelta;
-    const bracketDepth = state.bracketDepth + bracketDelta;
-
-    const isBalanced = braceDepth === 0 && bracketDepth === 0;
-    const isSeparator = char === "," && isOpen && isBalanced;
-
-    const current = isSeparator ? "" : state.current + char;
-    return {
-      items: isSeparator ? state.items.concat(state.current.trim()) : state.items,
-      quote,
-      braceDepth,
-      bracketDepth,
-      current,
-    };
-  };
-
-  const result = chars.reduce(reduceChar, SPLIT_INITIAL);
-  const trailing = result.current.trim();
-  return trailing ? result.items.concat(trailing) : result.items;
+  const items: string[] = [];
+  let start = 0;
+  let braces = 0;
+  let brackets = 0;
+  for (const index of unquotedIndices(value)) {
+    const char = value[index];
+    braces = nestingDepth(braces, char, "{}");
+    brackets = nestingDepth(brackets, char, "[]");
+    if (char !== ",") continue;
+    const nested = braces !== 0 || brackets !== 0;
+    if (nested) continue;
+    items[items.length] = value.slice(start, index).trim();
+    start = index + 1;
+  }
+  const trailing = value.slice(start).trim();
+  if (trailing) items[items.length] = trailing;
+  return items;
 };
 
 const parseScalar = (value: string): unknown => {
@@ -212,170 +177,85 @@ const parseNestedBlock = (
   const line = lines[startIndex];
   if (!line) return null;
 
-  const isUnindentedArray = isArrayLine(line) && line.indent === parentIndent;
-  const isNestedBlock = line.indent > parentIndent || isUnindentedArray;
-  if (!isNestedBlock) return null;
-  if (isArrayLine(line)) return parseBlockArray(lines, startIndex, parentIndent);
-
+  if (line.indent < parentIndent) return null;
+  if (isArrayLine(line)) return parseBlockArray(lines, startIndex);
+  if (line.indent === parentIndent) return null;
   return parseBlockObject(lines, startIndex);
 };
 
-const parseFieldValue = (
+const parseObjectField = (
   lines: ParsedLine[],
-  startIndex: number,
-  parentIndent: number,
-  rawValue: string,
-): ParsedBlock => {
-  if (rawValue) {
-    return { value: parseValue(rawValue), nextIndex: startIndex };
-  }
-
-  const block = parseNestedBlock(lines, startIndex, parentIndent);
-  if (block) return block;
-  return { value: null, nextIndex: startIndex };
-};
-
-const parseObjectField = (lines: ParsedLine[], index: number): ParsedField | null => {
-  const line = lines[index];
-  const separator = findSeparator(line.text);
+  index: number,
+  text = lines[index].text,
+): ParsedField | null => {
+  const separator = findSeparator(text);
   if (separator < 0) return null;
-
-  const key = unquote(line.text.slice(0, separator));
-  const rawValue = line.text.slice(separator + 1).trim();
-  const parsedValue = parseFieldValue(lines, index + 1, line.indent, rawValue);
-  return { key, value: parsedValue.value, nextIndex: parsedValue.nextIndex };
+  const key = unquote(text.slice(0, separator));
+  const raw = text.slice(separator + 1).trim();
+  const nextIndex = index + 1;
+  if (raw) return { key, value: parseValue(raw), nextIndex };
+  const nested = parseNestedBlock(lines, nextIndex, lines[index].indent);
+  return nested ? { key, ...nested } : { key, value: null, nextIndex };
 };
 
-const parseBlockObject = (lines: ParsedLine[], startIndex: number): ParsedBlock | null => {
-  const firstLine = lines[startIndex];
-  if (!firstLine) return null;
-
+const parseBlockObject = (lines: ParsedLine[], startIndex: number) => {
+  const indent = lines[startIndex].indent;
   const value: Record<string, unknown> = {};
   let index = startIndex;
-  while (index < lines.length) {
-    const line = lines[index];
-    const isDifferentIndent = line.indent !== firstLine.indent;
-    const isUnexpectedArray = isArrayLine(line);
-    const shouldStop = isDifferentIndent || isUnexpectedArray;
-    if (shouldStop) break;
-
+  while (lines[index]?.indent === indent) {
+    const nextItem = startIndex > 0 && isArrayLine(lines[index]);
+    if (nextItem) break;
     const field = parseObjectField(lines, index);
     if (!field) return null;
     value[field.key] = field.value;
     index = field.nextIndex;
   }
-
   return { value, nextIndex: index };
 };
 
-const parseArrayObject = (
-  lines: ParsedLine[],
-  index: number,
-  itemIndent: number,
-  itemText: string,
-): ParsedBlock => {
-  const separator = findSeparator(itemText);
-  const key = unquote(itemText.slice(0, separator));
-  const rawValue = itemText.slice(separator + 1).trim();
-  const parsedValue = parseFieldValue(lines, index + 1, itemIndent, rawValue);
-  const value = { [key]: parsedValue.value };
-  const nextLine = lines[parsedValue.nextIndex];
-  const hasMoreFields = nextLine && nextLine.indent > itemIndent && !isArrayLine(nextLine);
-  if (!hasMoreFields) {
-    return { value, nextIndex: parsedValue.nextIndex };
-  }
+const parseBlockItem = (lines: ParsedLine[], index: number): ParsedBlock | null => {
+  const { indent, text } = lines[index];
+  const item = text.slice(1).trimStart();
+  if (!item) return parseNestedBlock(lines, index + 1, indent);
+  const field = parseObjectField(lines, index, item);
+  if (!field) return { value: parseArrayItem(item), nextIndex: index + 1 };
 
-  const remaining = parseBlockObject(lines, parsedValue.nextIndex);
-  const hasInvalidRemainingBlock = !remaining || !isRecord(remaining.value);
-  if (hasInvalidRemainingBlock) {
-    return { value, nextIndex: parsedValue.nextIndex };
-  }
-  return {
-    value: Object.assign({}, value, remaining.value),
-    nextIndex: remaining.nextIndex,
-  };
+  const { key, nextIndex } = field;
+  const value = { [key]: field.value };
+  const next = lines[nextIndex];
+  const more = next && next.indent > indent && !isArrayLine(next);
+  if (!more) return { value, nextIndex };
+  const rest = parseBlockObject(lines, nextIndex);
+  if (!rest) return { value, nextIndex };
+  return { value: Object.assign(value, rest.value), nextIndex: rest.nextIndex };
 };
 
-const parseBlockArray = (
-  lines: ParsedLine[],
-  startIndex: number,
-  parentIndent: number,
-): ParsedBlock | null => {
-  const firstLine = lines[startIndex];
-  const hasInvalidFirstLine = !firstLine || !isArrayLine(firstLine);
-  if (hasInvalidFirstLine) return null;
-  if (firstLine.indent < parentIndent) return null;
-
-  const itemIndent = firstLine.indent;
-  let value: unknown[] = [];
+const parseBlockArray = (lines: ParsedLine[], startIndex: number): ParsedBlock | null => {
+  const indent = lines[startIndex].indent;
+  const items: unknown[] = [];
   let index = startIndex;
-
   while (index < lines.length) {
     const line = lines[index];
-    if (line.indent < itemIndent) break;
-    if (line.indent > itemIndent) return null;
+    if (line.indent < indent) break;
+    if (line.indent > indent) return null;
     if (!isArrayLine(line)) break;
-
-    const itemText = line.text.slice(1).trimStart();
-    if (findSeparator(itemText) > -1) {
-      const objectItem = parseArrayObject(lines, index, itemIndent, itemText);
-      value = value.concat(objectItem.value);
-      index = objectItem.nextIndex;
-      continue;
-    }
-
-    if (itemText) {
-      value = value.concat(parseArrayItem(itemText));
-      index++;
-      continue;
-    }
-
-    const block = parseNestedBlock(lines, index + 1, itemIndent);
-    if (!block) return null;
-    value = value.concat(block.value);
-    index = block.nextIndex;
+    const item = parseBlockItem(lines, index);
+    if (!item) return null;
+    items[items.length] = item.value;
+    index = item.nextIndex;
   }
-
+  const value = items.flat();
   return { value, nextIndex: index };
 };
 
 // This is intentionally a small config parser, not a full YAML implementation.
 export const parseYAML = (content: string): Record<string, unknown> | null => {
   const lines = parseLines(content);
-  if (lines.length === 0) return null;
-
-  const config: Record<string, unknown> = {};
-  let index = 0;
-
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line.indent !== 0) return null;
-
-    const separator = findSeparator(line.text);
-    if (separator < 0) return null;
-
-    const key = unquote(line.text.slice(0, separator));
-    const rawValue = line.text.slice(separator + 1).trim();
-
-    if (rawValue) {
-      config[key] = parseValue(rawValue);
-      index++;
-      continue;
-    }
-
-    const block = parseNestedBlock(lines, index + 1, line.indent);
-    if (!block) {
-      config[key] = null;
-      index++;
-      continue;
-    }
-
-    config[key] = block.value;
-    index = block.nextIndex;
-  }
-
-  const hasConfig = Object.keys(config).length > 0;
-  return hasConfig ? config : null;
+  if (lines[0]?.indent !== 0) return null;
+  const block = parseBlockObject(lines, 0);
+  if (block?.nextIndex !== lines.length) return null;
+  const hasConfig = Object.keys(block.value).length > 0;
+  return hasConfig ? block.value : null;
 };
 
 export const loadPackageJson = (filepath: string): Record<string, unknown> | string | null => {

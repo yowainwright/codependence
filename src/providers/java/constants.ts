@@ -5,7 +5,6 @@ export const MAVEN_XML_TOKEN =
 
 export const JAVA_PATTERNS = {
   COORDINATE: /^[\w.-]+:[\w.-]+$/,
-  COORDINATE_PART: /^[\w.-]+$/,
   NUMERIC_TOKEN: /^\d+$/,
   HAS_NUMBER: /\d/,
   LITERAL_VERSION: /^[0-9A-Za-z][0-9A-Za-z._+-]*$/,
@@ -18,7 +17,6 @@ export const JAVA_PATTERNS = {
   PRERELEASE_QUALIFIER:
     /(?:^|[.\-_+]|(?<=\d))(?:alpha|beta|milestone|rc|cr|snapshot|preview|pre|ea|dev|m(?=\d))[.\-_]?\d*/gi,
   TOML_SECTION: /^\s*\[([\w."'\s-]+)\]\s*(?:#.*)?$/,
-  TOML_ENTRY: /^\s*([\w"'-]+(?:\s*\.\s*[\w"'-]+)*)\s*=\s*(.*)$/,
   TOML_COMMENT: /"[^"]*"|'[^']*'|(#.*$)/g,
   TOML_STRING: /^(["'])([^"'\n]*)\1/,
   TOML_FIELD:

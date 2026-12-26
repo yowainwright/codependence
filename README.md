@@ -1447,6 +1447,12 @@ For Helm, Codependence checks `Chart.yaml` dependency entries and updates explic
 object pins in `mode: "verbose"`. It ignores `appVersion`, local `file://`
 dependencies, templates, digest refs, and dependencies without a version.
 
+A pin must identify one source within a target. If `redis` names both a chart
+and a container image, Codependence reports both locations before writing any
+file in that target. Use separate Helm targets with `files: ["Chart.yaml"]`
+and `files: ["values.yaml"]` to pin each independently. If two repositories
+supply the same chart name in one file, omit that pin until the name is unambiguous.
+
 ### Planned support
 
 | Planned addition | Purpose |

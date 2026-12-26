@@ -16,13 +16,8 @@ import {
   capabilities,
 } from "./utils";
 export {
-  isReplaceBlockStart,
-  isExcludeBlockStart,
-  isBlockClose,
-  isReplaceLine,
   preserveFinalNewline,
   updateRequireLine,
-  processLine,
   updateExistingRequireLines,
   parseRequireBlock,
   parseSingleRequires,
@@ -53,35 +48,20 @@ export class GoProvider implements DependencyProvider {
   writeManifest(filePath: string, manifest: DependencyManifest): void {
     const content = readFileSync(filePath, "utf8");
 
-    const {
-      content: inPlaceContent,
-      updatedCount,
-      foundCount,
-    } = updateExistingRequireLines(content, manifest.dependencies);
-
-    const hasExistingDependencies = updatedCount > 0 || foundCount > 0;
-    if (hasExistingDependencies) {
-      writeGoMod(filePath, preserveFinalNewline(inPlaceContent), this.options);
+    const result = updateExistingRequireLines(content, manifest.dependencies);
+    if (result.foundCount) {
+      writeGoMod(filePath, result.content, this.options);
       return;
     }
 
-    const requireBlock = buildRequireBlock(manifest.dependencies);
-
-    const hasMultiLineRequire = GO_PATTERNS.REQUIRE_BLOCK.test(content);
-    if (hasMultiLineRequire) {
-      const updated = content.replace(GO_PATTERNS.REQUIRE_BLOCK, requireBlock);
-      writeGoMod(filePath, preserveFinalNewline(updated), this.options);
+    const block = buildRequireBlock(manifest.dependencies);
+    if (GO_PATTERNS.REQUIRE_BLOCK.test(content)) {
+      const updated = content.replace(GO_PATTERNS.REQUIRE_BLOCK, block);
+      writeGoMod(filePath, updated, this.options);
       return;
     }
-
-    const hasSingleRequires = GO_PATTERNS.REQUIRE_LINE.test(content);
-    if (hasSingleRequires) {
-      const updated = content.replace(GO_PATTERNS.REQUIRE_LINE, "").trim();
-      writeGoMod(filePath, `${updated}\n\n${requireBlock}\n`, this.options);
-      return;
-    }
-
-    writeGoMod(filePath, `${content.trim()}\n\n${requireBlock}\n`, this.options);
+    const base = content.replace(GO_PATTERNS.REQUIRE_LINE, "").trim();
+    writeGoMod(filePath, `${base}\n\n${block}\n`, this.options);
   }
 
   validatePackageName(packageName: string): boolean {
@@ -117,6 +97,6 @@ export const runGoModTidy = (
 };
 
 const writeGoMod = (filePath: string, content: string, options: ProviderOptions): void => {
-  writeFileSync(filePath, content);
+  writeFileSync(filePath, preserveFinalNewline(content));
   runGoModTidy(filePath, options);
 };

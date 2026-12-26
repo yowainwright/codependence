@@ -59,6 +59,18 @@
   },
   "overrides": [
     {
+      "files": ["src/**/*"],
+      "rules": {
+        "complexity": ["error", 8],
+        "max-lines-per-function": [
+          "error",
+          { "max": 30, "skipBlankLines": true, "skipComments": true, "IIFEs": true }
+        ],
+        "max-nested-callbacks": ["error", 2],
+        "legibility/max-control-flow-depth": ["error", { "max": 2 }]
+      }
+    },
+    {
       "files": ["scripts/**/*.{js,ts}"],
       "rules": {
         "no-console": "off"

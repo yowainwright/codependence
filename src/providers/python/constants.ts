@@ -7,25 +7,14 @@ const PYTHON_CONDA_PREFIX_PATTERN = createRegexAlternation(VERSION_COMPARISON_PR
 
 export const PYTHON_RUNTIME_DEPENDENCY_NAME = "python";
 
-export const PYTHON_MANIFEST_TYPES = {
-  CONDA: "conda",
-  PIPFILE: "pipfile",
-  PYPROJECT: "pyproject",
-  REQUIREMENTS: "requirements",
-} as const;
-
 export const PYTHON_PATTERNS = {
   REQUIREMENT_LINE: new RegExp(
     `^([a-zA-Z0-9_.-]+)(?:\\[[^\\]]+\\])?(${PYTHON_REQUIREMENT_PREFIX_PATTERN})([0-9.]+)`,
   ),
-  COMMENT: /^#/,
   POETRY_DEPS: /^[ \t]*\[tool\.poetry\.dependencies\]([^\n]*(?:\n(?![ \t]*\[)[^\n]*)*)/m,
-  POETRY_LINE: /^([a-zA-Z0-9_.-]+)\s*=\s*"([^"]+)"/,
-  PYPROJECT_SECTION: /^\s*\[([^\]]+)\]\s*$/,
   PYPROJECT_ARRAY_START: /^\s*([A-Za-z0-9_.-]+)\s*=\s*\[/,
   PYPROJECT_QUOTED_DEPENDENCY: /"([^"]+)"/g,
   PIPFILE_PACKAGES: /\[packages\]([\s\S]*?)(?=\[|$)/,
-  PIPFILE_LINE: /^([a-zA-Z0-9_.-]+)\s*=\s*"([^"]+)"/,
   CONDA_DEPENDENCIES_SECTION: /^\s*dependencies:\s*$/,
   CONDA_TOP_LEVEL_SECTION: /^\S.*:\s*$/,
   CONDA_DEPENDENCY_ITEM: /^(\s*)-\s+(.+)$/,

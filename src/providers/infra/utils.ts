@@ -1,4 +1,12 @@
-import type { DependencyManifest, ResolvedDependencyVersions } from "../types";
+import type {
+  DependencyManifest,
+  PackageDependency,
+  PackageFileContent,
+  ResolvedDependencyVersions,
+} from "../types";
+import { dockerImageSource } from "../docker/utils";
+import { KUBERNETES_DIRECTORIES } from "../constants";
+import { DEP_SECTIONS } from "../../manifest/constants";
 
 export interface YamlFieldLine {
   readonly indent: number;
@@ -18,12 +26,18 @@ export interface ImageReference {
   readonly version: string;
 }
 
+interface PackageFile {
+  readonly file: string;
+  readonly deps?: readonly PackageDependency[];
+  readonly manifest?: DependencyManifest;
+}
+
 export const INFRA_TEMPLATE_PATTERN = /{{|}}|\$\{|<<|>>/;
 export const DIGEST_PATTERN = /^sha256:[a-fA-F0-9]{64}$/;
 
 const IMAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const IMAGE_TAG_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
-const GENERIC_INFRA_DIRECTORIES = new Set([".circleci", "k8s", "kubernetes", "manifests"]);
+const GENERIC_INFRA_DIRECTORIES = new Set([".circleci", ...KUBERNETES_DIRECTORIES]);
 
 export const emptyInfraManifest = (filePath: string): DependencyManifest => ({
   dependencies: {},
@@ -33,17 +47,14 @@ export const emptyInfraManifest = (filePath: string): DependencyManifest => ({
 
 export const infraManifestName = (filePath: string): string => {
   const segments = filePath.replaceAll("\\", "/").split("/").filter(Boolean);
-  const directory = segments.at(-2) || "";
-  const parent = segments.at(-3) || "";
-  const hasProjectParent = Boolean(parent && parent !== ".");
-  const shouldUseProjectParent = GENERIC_INFRA_DIRECTORIES.has(directory) && hasProjectParent;
-  if (shouldUseProjectParent) {
-    return parent;
-  }
-
-  const hasDirectoryName = Boolean(directory && directory !== ".");
-  if (hasDirectoryName) return directory;
-  return segments.at(-1) || filePath;
+  const file = segments.at(-1);
+  const directory = segments.at(-2) ?? "";
+  const parent = segments.at(-3);
+  const useParent = GENERIC_INFRA_DIRECTORIES.has(directory) && parent && parent !== ".";
+  if (useParent) return parent;
+  const useDirectory = directory && directory !== ".";
+  if (useDirectory) return directory;
+  return file || filePath;
 };
 
 export const manifestOnlyResolution = (provider: string): Promise<never> => {
@@ -71,6 +82,69 @@ export const readYamlFieldLine = (line: string): YamlFieldLine | null => {
   };
 };
 
+export const assertUnambiguousPins = (files: PackageFile[], names: string[]): void => {
+  const selected = new Set(names);
+  const candidates = new Map<string, Map<string, string>>();
+  const charts = new Map<string, Map<string, string>>();
+  const collect = ({ file, deps }: PackageFile): void => {
+    deps?.forEach(({ depName, datasource, packageName, registryUrls, lineNumber, skipReason }) => {
+      if (skipReason) return;
+      if (!selected.has(depName)) return;
+      const sources = candidates.get(depName) ?? new Map<string, string>();
+      const source = JSON.stringify([datasource, packageName, registryUrls]);
+      sources.set(source, `${file}:${lineNumber} (${datasource})`);
+      candidates.set(depName, sources);
+      if (datasource === "helm") charts.set(depName, sources);
+    });
+  };
+  const collectManifest = ({ file, deps, manifest }: PackageFile): void => {
+    if (deps) return;
+    if (!manifest) return;
+    const addConflict = (name: string) => charts.get(name)?.set(file, file);
+    for (const section of DEP_SECTIONS) {
+      Object.keys(manifest[section] ?? {}).forEach(addConflict);
+    }
+  };
+  files.forEach(collect);
+  if (charts.size) files.forEach(collectManifest);
+  candidates.forEach(assertSingleSource);
+};
+
+const assertSingleSource = (sources: Map<string, string>, name: string) => {
+  if (sources.size < 2) return;
+  const locations = Array.from(sources.values()).sort().join(", ");
+  throw new Error(`Ambiguous dependency "${name}" in ${locations}. Scope the pin to one source.`);
+};
+
+export const imageDependency = (
+  { name: depName, version: currentValue }: ImageReference,
+  index: number,
+  depType?: PackageDependency["depType"],
+): PackageDependency => {
+  const { host, name: packageName } = dockerImageSource(depName);
+  const registryUrls = Object.freeze([`https://${host}`]);
+  const lineNumber = index + 1;
+  const source = { depName, packageName, registryUrls, currentValue, lineNumber };
+  const kind = depType ? { depType } : {};
+  return Object.freeze({ ...source, ...kind, datasource: "docker" });
+};
+
+export const packageFileContent = (
+  filePath: string,
+  records: PackageDependency[],
+  version?: string,
+): PackageFileContent => {
+  const deps = Object.freeze(records);
+  const manifest = emptyInfraManifest(filePath);
+  if (version) manifest.version = version;
+  deps.forEach(({ depName, currentValue, skipReason }) => {
+    if (skipReason) return;
+    if (!currentValue) return;
+    appendDependencyVersion(manifest, depName, currentValue);
+  });
+  return { manifest, deps };
+};
+
 export const appendDependencyVersion = (
   manifest: DependencyManifest,
   name: string,
@@ -84,14 +158,57 @@ export const appendDependencyVersion = (
   manifest.dependencies[name] = version;
 };
 
+export const readYamlScalarLine = (line: string, field = readYamlFieldLine(line)) => {
+  if (!field) return null;
+  const range = readScalarRange(field.raw);
+  if (!range) return null;
+  const offset = line.length - field.raw.length;
+  const start = offset + range.start;
+  const end = offset + range.end;
+  return { ...field, start, end, value: range.value };
+};
+
+export type YamlListItem = Map<string, ScalarRange & { line: number }>;
+
+interface ListOptions {
+  onRoot?: (field: YamlFieldLine | null) => void;
+  skip?: (value: string) => boolean;
+}
+
+export const readYamlList = (lines: string[], section: string, options: ListOptions = {}) => {
+  const items: YamlListItem[] = [];
+  let active = false;
+  let item: YamlListItem | undefined;
+
+  const addField = (field: YamlFieldLine, index: number) => {
+    if (field.listItem) {
+      item = new Map();
+      items[items.length] = item;
+    }
+    if (!item) return;
+    const scalar = readYamlScalarLine(lines[index], field);
+    if (!scalar?.value) return;
+    if (options.skip?.(scalar.value)) return;
+    item.set(field.key, { ...scalar, line: index });
+  };
+
+  lines.forEach((line, index) => {
+    const field = readYamlFieldLine(line);
+    if (/^[^\s#-]/.test(line)) {
+      active = field?.key === section;
+      item = undefined;
+      options.onRoot?.(field);
+      return;
+    }
+    if (!active) return;
+    if (field) addField(field, index);
+  });
+  return items;
+};
+
 export const updateScalarLine = (line: string, value: string): string => {
-  const match = line.match(/^(\s*(?:-\s+)?[A-Za-z0-9_.-]+\s*:\s*)(.*\r?)$/);
-  if (!match) return line;
-
-  const range = readScalarRange(match[2]);
-  if (!range) return line;
-
-  return `${match[1]}${updateScalarRange(match[2], range, value)}`;
+  const field = readYamlScalarLine(line);
+  return field ? updateScalarRange(line, field, value) : line;
 };
 
 export const updateYamlImageLine = (
@@ -99,33 +216,18 @@ export const updateYamlImageLine = (
   dependencies: Record<string, string>,
   resolvedDependencyVersions?: ResolvedDependencyVersions,
 ): string => {
-  const match = line.match(/^(\s*(?:-\s+)?image\s*:\s*)(.*\r?)$/);
-  if (!match) return line;
-
-  const updatedImage = updateTaggedImageRaw(match[2], dependencies, resolvedDependencyVersions);
-  return `${match[1]}${updatedImage}`;
-};
-
-export const updateTaggedImageRaw = (
-  raw: string,
-  dependencies: Record<string, string>,
-  resolvedDependencyVersions?: ResolvedDependencyVersions,
-): string => {
-  const range = readScalarRange(raw);
-  if (!range) return raw;
-
-  const image = parseTaggedImage(range.value);
-  if (!image) return raw;
-
+  const field = readYamlScalarLine(line);
+  if (field?.key !== "image") return line;
+  const image = parseTaggedImage(field.value);
+  if (!image) return line;
   const version = targetVersionFor(
     image.name,
     image.version,
     dependencies,
     resolvedDependencyVersions,
   );
-  if (!version) return raw;
-
-  return updateScalarRange(raw, range, `${image.name}:${version}`);
+  if (!version) return line;
+  return updateScalarRange(line, field, `${image.name}:${version}`);
 };
 
 export const targetVersionFor = (
@@ -146,9 +248,9 @@ export const updateScalarRange = (raw: string, range: ScalarRange, value: string
 };
 
 export const readYamlImageLine = (line: string): ImageReference | null => {
-  const match = line.match(/^\s*(?:-\s+)?image\s*:\s*(.*\r?)$/);
-  if (!match) return null;
-  return parseTaggedImage(readYamlScalar(match[1]));
+  const field = readYamlScalarLine(line);
+  if (field?.key !== "image") return null;
+  return parseTaggedImage(field.value);
 };
 
 export const readYamlScalar = (raw: string): string | null => {

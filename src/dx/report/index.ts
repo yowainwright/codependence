@@ -34,32 +34,15 @@ const getSeverityIcon = (severity: "major" | "minor" | "patch" | "unknown"): str
   return RAW_SYMBOLS.severityPatch;
 };
 
-const partitionDependencies = (
-  dependencies: DependencyInfo[],
-): [DependencyInfo[], DependencyInfo[]] =>
-  dependencies.reduce<[DependencyInfo[], DependencyInfo[]]>(
-    (groups, dependency) => {
-      const [outdated, upToDate] = groups;
-      const isUpToDate = dependency.current === dependency.latest;
-      return isUpToDate
-        ? [outdated, upToDate.concat(dependency)]
-        : [outdated.concat(dependency), upToDate];
-    },
-    [[], []],
-  );
+const isOutdated = (dep: DependencyInfo): boolean => dep.current !== dep.latest;
 
 export const formatAsJSON = (dependencies: DependencyInfo[], duration?: number): string => {
-  const [outdatedDeps] = partitionDependencies(dependencies);
-  const hasOutdated = outdatedDeps.length > 0;
+  const outdated = dependencies.filter(isOutdated).length;
+  const hasOutdated = outdated > 0;
+  const totalPackages = dependencies.length;
+  const upToDate = totalPackages - outdated;
   const durationSummary = duration ? { duration } : {};
-  const summary = Object.assign(
-    {
-      totalPackages: dependencies.length,
-      outdated: outdatedDeps.length,
-      upToDate: dependencies.length - outdatedDeps.length,
-    },
-    durationSummary,
-  );
+  const summary = { totalPackages, outdated, upToDate, ...durationSummary };
 
   const formatted: FormattedOutput = {
     status: hasOutdated ? "outdated" : "up-to-date",
@@ -70,7 +53,7 @@ export const formatAsJSON = (dependencies: DependencyInfo[], duration?: number):
       latest: dep.latest,
       isPinned: dep.isPinned || false,
       severity: getSeverity(dep.current, dep.latest),
-      canAutoUpdate: dep.current !== dep.latest,
+      canAutoUpdate: isOutdated(dep),
     })),
     summary,
   };
@@ -78,50 +61,51 @@ export const formatAsJSON = (dependencies: DependencyInfo[], duration?: number):
   return JSON.stringify(formatted, null, 2);
 };
 
-export const formatAsMarkdown = (dependencies: DependencyInfo[], duration?: number): string => {
-  const [outdatedDeps, upToDateDeps] = partitionDependencies(dependencies);
-  const hasOutdated = outdatedDeps.length > 0;
+const markdownRows = (dependencies: DependencyInfo[]) => {
+  const outdated: string[] = [];
+  const upToDate: string[] = [];
+  dependencies.forEach((dep) => {
+    if (!isOutdated(dep)) {
+      upToDate[upToDate.length] = `- ${dep.name} @ ${dep.current}`;
+      return;
+    }
+    const severity = getSeverity(dep.current, dep.latest);
+    const icon = getSeverityIcon(severity);
+    outdated[outdated.length] =
+      `| ${dep.name} | ${dep.current} | ${dep.latest} | ${icon} ${severity} |`;
+  });
+  return { outdated, upToDate };
+};
 
-  const outdatedLines = hasOutdated
+export const formatAsMarkdown = (dependencies: DependencyInfo[], duration?: number): string => {
+  const { outdated, upToDate } = markdownRows(dependencies);
+  const outdatedLines = outdated.length
     ? [
-        `## ${RAW_SYMBOLS.warning} Outdated Dependencies (${outdatedDeps.length})\n`,
+        `## ${RAW_SYMBOLS.warning} Outdated Dependencies (${outdated.length})\n`,
         "| Package | Current | Latest | Severity |",
         "|---------|---------|--------|----------|",
-      ].concat(
-        outdatedDeps.map((dep) => {
-          const severity = getSeverity(dep.current, dep.latest);
-          const severityIcon = getSeverityIcon(severity);
-          return `| ${dep.name} | ${dep.current} | ${dep.latest} | ${severityIcon} ${severity} |`;
-        }),
+        ...outdated,
         "",
-      )
+      ]
     : [];
-
-  const hasUpToDate = upToDateDeps.length > 0;
-
-  const upToDateLines = hasUpToDate
-    ? [`## ${RAW_SYMBOLS.success} Up-to-date Dependencies (${upToDateDeps.length})\n`].concat(
-        upToDateDeps.map((dep) => `- ${dep.name} @ ${dep.current}`),
-        "",
-      )
+  const currentLines = upToDate.length
+    ? [`## ${RAW_SYMBOLS.success} Up-to-date Dependencies (${upToDate.length})\n`, ...upToDate, ""]
     : [];
   const durationLines = duration ? [`- Duration: ${duration}ms`] : [];
-  const lines = ["# Dependency Status\n"]
-    .concat(outdatedLines, upToDateLines)
-    .concat(
-      "## Summary\n",
-      `- Total packages: ${dependencies.length}`,
-      `- Outdated: ${outdatedDeps.length}`,
-      `- Up-to-date: ${upToDateDeps.length}`,
-      durationLines,
-    )
-    .flat();
-
-  return lines.join("\n");
+  return [
+    "# Dependency Status\n",
+    ...outdatedLines,
+    ...currentLines,
+    "## Summary\n",
+    `- Total packages: ${dependencies.length}`,
+    `- Outdated: ${outdated.length}`,
+    `- Up-to-date: ${upToDate.length}`,
+    ...durationLines,
+  ].join("\n");
 };
 
 export const formatAsTable = (dependencies: DependencyInfo[]): string => {
-  const [outdatedDeps] = partitionDependencies(dependencies);
+  const outdatedDeps = dependencies.filter(isOutdated);
   const hasOutdated = outdatedDeps.length > 0;
 
   if (!hasOutdated) {

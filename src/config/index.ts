@@ -9,7 +9,9 @@ import type {
 } from "../types";
 import { CONFIG_FILES, DEFAULT_MANAGER_FILES } from "./constants";
 import type { ConfigResult } from "./types";
-import { ConfigLoadError, loadPackageJson, loadRcFile } from "./utils";
+import { ConfigLoadError, isRecord, loadPackageJson, loadRcFile } from "./utils";
+
+export { isRecord };
 
 export { validateConfig, formatValidationErrors } from "./validation";
 
@@ -36,12 +38,6 @@ export const expandTargets = (options: Options): CheckFiles[] => {
 export const loadConfig = (filepath?: string, searchFrom = process.cwd()): ConfigResult | null => {
   if (filepath) return loadExplicitConfig(filepath);
   return searchForConfig(searchFrom);
-};
-
-const isRecord = (value: unknown): value is Record<string, unknown> => {
-  const isObject = typeof value === "object" && value !== null;
-  if (!isObject) return false;
-  return !Array.isArray(value);
 };
 
 const manifestTarget = (value: unknown, rootDir?: string): CodependenceTarget => {

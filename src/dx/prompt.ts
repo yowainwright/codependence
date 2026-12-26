@@ -8,7 +8,7 @@ import {
   NUMBERED_CHOICES_INSTRUCTIONS,
   NUMBERED_CHOICES_QUESTION,
 } from "./constants";
-import { getTerminalWidth, truncate } from "./utils";
+import { getTerminalWidth, hasInteractiveTerminal, truncate } from "./utils";
 import type {
   ChoicePromptOptions,
   PromptAnswer,
@@ -240,12 +240,7 @@ const handleSelectorKey = (session: SelectorSession, input = "", key: PromptKey 
     finishSelector(session, { error: promptCancelled() });
     return;
   }
-  if (isConfirmKey(key)) {
-    const isDisabledRadioChoice = mode === "radio" && isDisabled(choices[state.cursorIndex]);
-    if (isDisabledRadioChoice) return;
-    finishSelector(session, { value: selectedValues(mode, choices, state) });
-    return;
-  }
+  if (isConfirmKey(key)) return confirmSelection(session);
   const direction = cursorDirection(key);
   if (direction !== 0) {
     session.state = moveSelector(state, direction, choices);
@@ -257,6 +252,14 @@ const handleSelectorKey = (session: SelectorSession, input = "", key: PromptKey 
     session.state = updateSelected(state, input, key, choices);
     renderSelector(session);
   }
+};
+
+const confirmSelection = (session: SelectorSession): void => {
+  const { mode, choices, state } = session;
+  const disabled = mode === "radio" && isDisabled(choices[state.cursorIndex]);
+  if (disabled) return;
+  const value = selectedValues(mode, choices, state);
+  finishSelector(session, { value });
 };
 
 const moveSelector = (state: SelectorState, direction: number, choices: PromptChoice[]) => {
@@ -462,15 +465,9 @@ const formatChoice = (
   const isActive = index === state.cursorIndex;
   const selected = mode === "radio" ? isActive : state.selected[index];
   const prefix = `${isActive ? SELECTOR_CURSOR : " "} ${choiceMark(choice, selected, mode)} `;
-  const descriptionValue =
-    choice.description ?? (typeof choice.disabled === "string" ? choice.disabled : "");
-  const description = descriptionValue ? ` · ${descriptionValue}` : "";
   const availableWidth = Math.max(1, getTerminalWidth() - prefix.length);
-  const descriptionWidth = Math.max(
-    0,
-    availableWidth - Math.min(choice.name.length, availableWidth),
-  );
-  const visibleDescription = descriptionWidth > 0 ? truncate(description, descriptionWidth) : "";
+  const descriptionWidth = availableWidth - choice.name.length;
+  const visibleDescription = choiceDescription(choice, descriptionWidth);
   const labelWidth = Math.max(1, availableWidth - visibleDescription.length);
   const label = truncate(choice.name, labelWidth);
   const text = `${prefix}${label}`;
@@ -478,6 +475,13 @@ const formatChoice = (
   const formatted = `${text}${detail}`;
   if (isDisabled(choice)) return `${ANSI.GRAY}${formatted}${ANSI.RESET}`;
   return activeText(formatted, isActive);
+};
+
+const choiceDescription = (choice: PromptChoice, width: number): string => {
+  if (width <= 0) return "";
+  const reason = typeof choice.disabled === "string" ? choice.disabled : "";
+  const detail = choice.description ?? reason;
+  return detail ? truncate(` · ${detail}`, width) : "";
 };
 
 const activeText = (text: string, active: boolean): string => {
@@ -529,13 +533,6 @@ const writeFrame = (lines: string[], previousLineCount: number, isFirstFrame = f
   readline.clearScreenDown(process.stdout);
   process.stdout.write(lines.join("\n"));
   return lines.length;
-};
-
-const hasInteractiveTerminal = (): boolean => {
-  const hasInputTerminal = Boolean(process.stdin.isTTY);
-  const hasOutputTerminal = Boolean(process.stdout.isTTY);
-
-  return hasInputTerminal && hasOutputTerminal;
 };
 
 const invalidChoiceMessage = (choiceCount: number): string =>

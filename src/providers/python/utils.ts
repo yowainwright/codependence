@@ -1,3 +1,5 @@
+import { readTomlAssignment, readTomlString, TOML_SECTION } from "../toml";
+import { updateScalarRange } from "../infra";
 import {
   CONDA_MANIFEST_FILES,
   MANIFEST_FILES,
@@ -5,10 +7,9 @@ import {
   PYTHON_RUNTIME_DEPENDENCY_NAME,
 } from "./constants";
 import type {
-  CondaWriteState,
   DependencyManifest,
   ParsedCondaDependencyLine,
-  PyprojectArrayContext,
+  PythonManifestType,
   PyprojectDependencySection,
 } from "../types";
 
@@ -18,76 +19,44 @@ export const capabilities = {
   versionStrategy: "semver",
 } as const;
 
-export const updateCondaLine = (
-  line: string,
-  state: CondaWriteState,
-  dependencies: Record<string, string>,
-): string => {
-  if (!state.inDependencies) {
-    state.inDependencies = PYTHON_PATTERNS.CONDA_DEPENDENCIES_SECTION.test(line);
-    return line;
-  }
-  const isTopLevelSection = PYTHON_PATTERNS.CONDA_TOP_LEVEL_SECTION.test(line);
-  if (isTopLevelSection) {
-    state.inDependencies = false;
-    return line;
-  }
-  const itemMatch = line.match(PYTHON_PATTERNS.CONDA_DEPENDENCY_ITEM);
-  if (!itemMatch) return line;
-  const itemIndent = itemMatch[1].length;
-  state.dependencyItemIndent ??= itemIndent;
-  if (itemIndent !== state.dependencyItemIndent) return line;
-  const parsed = parseCondaDependencySpec(itemMatch[2]);
-  if (!parsed) return line;
-  const version = dependencies[parsed.name];
-  return version ? `${itemMatch[1]}- ${parsed.name}${version}${parsed.suffix}` : line;
+export const detectManifestType = (path: string): PythonManifestType => {
+  if (path.endsWith(MANIFEST_FILES.PYPROJECT)) return "pyproject";
+  if (path.endsWith(MANIFEST_FILES.PIPFILE)) return "pipfile";
+  if (CONDA_MANIFEST_FILES.some((file) => path.endsWith(file))) return "conda";
+  return "requirements";
 };
 
 export const parseRequirementLine = (line: string): [string, string] | null => {
-  const trimmed = line.trim();
-
-  const isBlankOrComment = !trimmed || PYTHON_PATTERNS.COMMENT.test(trimmed);
-  if (isBlankOrComment) {
-    return null;
-  }
-
-  const match = trimmed.match(PYTHON_PATTERNS.REQUIREMENT_LINE);
+  const match = line.trim().match(PYTHON_PATTERNS.REQUIREMENT_LINE);
   if (!match) return null;
 
   return [match[1], `${match[2]}${match[3]}`];
 };
 
+const tomlDependency = (line: string, poetry = false) => {
+  const field = readTomlString(readTomlAssignment(line));
+  if (!field) return null;
+  if (!PYTHON_PATTERNS.PACKAGE_NAME.test(field.key)) return null;
+  const isRuntime = poetry && field.key === PYTHON_RUNTIME_DEPENDENCY_NAME;
+  return isRuntime ? null : field;
+};
+
 export const parsePoetryLine = (line: string): [string, string] | null => {
-  const trimmed = line.trim();
-  const match = trimmed.match(PYTHON_PATTERNS.POETRY_LINE);
-
-  if (!match) return null;
-  const isRuntimeDependency = match[1] === PYTHON_RUNTIME_DEPENDENCY_NAME;
-  if (isRuntimeDependency) return null;
-
-  return [match[1], match[2]];
+  const field = tomlDependency(line, true);
+  return field ? [field.key, field.value] : null;
 };
 
-const updatePoetryDependencyLine = (line: string, dependencies: Record<string, string>): string => {
-  const parsed = parsePoetryLine(line);
-  if (!parsed) return line;
-
-  const [name, currentVersion] = parsed;
-  const version = dependencies[name];
-  if (!version) return line;
-
-  const start = line.indexOf('"') + 1;
-  const end = start + currentVersion.length;
-  return `${line.slice(0, start)}${version}${line.slice(end)}`;
-};
-
-export const updatePoetryDependencies = (
+const updatePoetryDependencies = (
   section: string,
   dependencies: Record<string, string>,
 ): string => {
-  const lines = section.split("\n");
-  const updatedLines = lines.map((line) => updatePoetryDependencyLine(line, dependencies));
-  return updatedLines.join("\n");
+  const lines = section.split("\n").map((line) => {
+    const field = tomlDependency(line, true);
+    if (!field) return line;
+    const next = dependencies[field.key];
+    return next ? updateScalarRange(line, field, next) : line;
+  });
+  return lines.join("\n");
 };
 
 const parseCondaDependencySpec = (spec: string): ParsedCondaDependencyLine | null => {
@@ -118,76 +87,34 @@ export const parseCondaDependencyLine = (line: string): [string, string] | null 
   return [parsed.name, parsed.version];
 };
 
-const pyprojectTargetForKey = (
-  section: string | null,
-  key: string,
-): PyprojectDependencySection | null => {
-  const isProjectDependencies = section === "project" && key === "dependencies";
-  if (isProjectDependencies) {
-    return "dependencies";
+const pyprojectTarget = (section: string, line: string): PyprojectDependencySection | null => {
+  const key = PYTHON_PATTERNS.PYPROJECT_ARRAY_START.exec(line)?.[1];
+  if (!key) return null;
+  const projectDependencies = section === "project" && key === "dependencies";
+  if (projectDependencies) return "dependencies";
+  if (section === "project.optional-dependencies") return "optionalDependencies";
+  if (section !== "dependency-groups") return null;
+  if (key === "dev") return "devDependencies";
+  return "optionalDependencies";
+};
+
+function* pyprojectDependencies(lines: string[]) {
+  let section = "";
+  let target: PyprojectDependencySection | null = null;
+  for (const [index, line] of lines.entries()) {
+    const header = TOML_SECTION.exec(line);
+    if (header) {
+      section = header[1];
+      target = null;
+      continue;
+    }
+    target = pyprojectTarget(section, line) ?? target;
+    if (!target) continue;
+    yield { index, line, target };
+    const unquoted = line.replace(/"([^"\\]|\\.)*"|'([^'\\]|\\.)*'/g, "");
+    if (/\]/.test(unquoted)) target = null;
   }
-  if (section === "project.optional-dependencies") {
-    return "optionalDependencies";
-  }
-  const isDevDependencyGroup = section === "dependency-groups" && key === "dev";
-  if (isDevDependencyGroup) {
-    return "devDependencies";
-  }
-  if (section === "dependency-groups") {
-    return "optionalDependencies";
-  }
-
-  return null;
-};
-
-export const readPyprojectArrayContext = (
-  section: string | null,
-  line: string,
-): PyprojectArrayContext | null => {
-  const match = line.match(PYTHON_PATTERNS.PYPROJECT_ARRAY_START);
-  if (!match) return null;
-
-  const target = pyprojectTargetForKey(section, match[1]);
-  if (!target) return null;
-
-  const context = { target };
-  return context;
-};
-
-const stripQuotedPyprojectText = (line: string): string =>
-  line.replace(/"([^"\\]|\\.)*"|'([^'\\]|\\.)*'/g, "");
-
-export const lineClosesPyprojectArray = (line: string): boolean =>
-  stripQuotedPyprojectText(line).includes("]");
-
-const assignPyprojectDependency = (
-  manifest: DependencyManifest,
-  target: PyprojectDependencySection,
-  name: string,
-  version: string,
-): void => {
-  const dependencies = manifest[target] || {};
-  dependencies[name] = version;
-  manifest[target] = dependencies;
-};
-
-const assignPyprojectDependencies = (
-  manifest: DependencyManifest,
-  target: PyprojectDependencySection,
-  dependencies: Array<readonly [string, string]>,
-): void => {
-  dependencies.forEach(([name, version]) => {
-    assignPyprojectDependency(manifest, target, name, version);
-  });
-};
-
-const readQuotedPyprojectDependencies = (line: string): Array<readonly [string, string]> => {
-  const matches = line.matchAll(PYTHON_PATTERNS.PYPROJECT_QUOTED_DEPENDENCY);
-  return Array.from(matches).flatMap((match) => {
-    const parsed = parseRequirementLine(match[1]);
-    return parsed ? [parsed] : [];
-  });
-};
+}
 
 export const updatePyprojectDependencySpec = (
   spec: string,
@@ -209,137 +136,118 @@ export const updatePyprojectDependencySpec = (
   return updatedSpec;
 };
 
-export const updatePyprojectDependencyLine = (
-  line: string,
-  dependencies: Record<string, string>,
-): string => {
-  const updatedLine = line.replace(
-    PYTHON_PATTERNS.PYPROJECT_QUOTED_DEPENDENCY,
-    (_quoted, spec: string) => {
-      const updatedSpec = updatePyprojectDependencySpec(spec, dependencies);
-      const quotedSpec = `"${updatedSpec}"`;
-      return quotedSpec;
-    },
-  );
-  return updatedLine;
-};
-
-const readRequirementsTxt = (filePath: string, content: string): DependencyManifest => {
-  const dependencies: Record<string, string> = {};
-
-  content.split("\n").forEach((line) => {
-    const parsed = parseRequirementLine(line);
-    if (!parsed) return;
-    dependencies[parsed[0]] = parsed[1];
-  });
-
-  return { filePath, dependencies };
-};
-
-const readPyprojectToml = (filePath: string, content: string): DependencyManifest => {
-  const dependencies: Record<string, string> = {};
-
-  const depSection = content.match(PYTHON_PATTERNS.POETRY_DEPS);
-  if (!depSection) {
-    return readPep621PyprojectToml(filePath, content);
+const updatePyproject = (content: string, manifest: DependencyManifest): string => {
+  if (PYTHON_PATTERNS.POETRY_DEPS.test(content)) {
+    return content.replace(PYTHON_PATTERNS.POETRY_DEPS, (section) =>
+      updatePoetryDependencies(section, manifest.dependencies),
+    );
   }
-
-  const lines = depSection[1].split("\n");
-  lines.forEach((line) => {
-    const parsed = parsePoetryLine(line);
-    if (!parsed) return;
-    dependencies[parsed[0]] = parsed[1];
-  });
-
-  return { filePath, dependencies };
+  const lines = content.split("\n");
+  for (const { index, line, target } of pyprojectDependencies(lines)) {
+    const dependencies = manifest[target] ?? {};
+    lines[index] = line.replace(PYTHON_PATTERNS.PYPROJECT_QUOTED_DEPENDENCY, (_, spec) => {
+      const updated = updatePyprojectDependencySpec(spec, dependencies);
+      return `"${updated}"`;
+    });
+  }
+  return lines.join("\n");
 };
 
-const readPep621PyprojectToml = (filePath: string, content: string): DependencyManifest => {
-  const manifest: DependencyManifest = {
-    filePath,
+const readDependencies = (
+  content: string,
+  parse: (line: string) => [string, string] | null,
+): Record<string, string> => {
+  const dependencies: Record<string, string> = {};
+  for (const line of content.split("\n")) {
+    const entry = parse(line);
+    if (entry) dependencies[entry[0]] = entry[1];
+  }
+  return dependencies;
+};
+
+const readArrayDependencies = (line: string, dependencies: Record<string, string>): void => {
+  for (const [, spec] of line.matchAll(PYTHON_PATTERNS.PYPROJECT_QUOTED_DEPENDENCY)) {
+    const entry = parseRequirementLine(spec);
+    if (entry) dependencies[entry[0]] = entry[1];
+  }
+};
+
+const readPyproject = (filePath: string, content: string): DependencyManifest => {
+  const poetry = content.match(PYTHON_PATTERNS.POETRY_DEPS);
+  if (poetry) {
+    const dependencies = readDependencies(poetry[1], parsePoetryLine);
+    return { filePath, dependencies };
+  }
+  const sections: Record<PyprojectDependencySection, Record<string, string>> = {
     dependencies: {},
     devDependencies: {},
     optionalDependencies: {},
   };
-  let currentSection: string | null = null;
-  let currentArray: PyprojectArrayContext | null = null;
-
-  for (const line of content.split("\n")) {
-    const sectionMatch = line.match(PYTHON_PATTERNS.PYPROJECT_SECTION);
-    if (sectionMatch) {
-      currentSection = sectionMatch[1];
-      currentArray = null;
-      continue;
-    }
-
-    const nextArray = readPyprojectArrayContext(currentSection, line);
-    if (nextArray) {
-      currentArray = nextArray;
-    }
-    if (!currentArray) continue;
-
-    const dependencies = readQuotedPyprojectDependencies(line);
-    assignPyprojectDependencies(manifest, currentArray.target, dependencies);
-    if (lineClosesPyprojectArray(line)) {
-      currentArray = null;
-    }
+  for (const { line, target } of pyprojectDependencies(content.split("\n"))) {
+    readArrayDependencies(line, sections[target]);
   }
-
-  return manifest;
+  return { filePath, ...sections };
 };
 
-const readPipfile = (filePath: string, content: string): DependencyManifest => {
-  const dependencies: Record<string, string> = {};
-
-  const packagesSection = content.match(PYTHON_PATTERNS.PIPFILE_PACKAGES);
-  if (!packagesSection) return { filePath, dependencies };
-
-  const lines = packagesSection[1].split("\n");
-  lines.forEach((line) => {
-    const match = line.trim().match(PYTHON_PATTERNS.PIPFILE_LINE);
-    if (!match) return;
-    dependencies[match[1]] = match[2];
-  });
-
-  return { filePath, dependencies };
-};
-
-const readCondaEnvironment = (filePath: string, content: string): DependencyManifest => {
-  const dependencies: Record<string, string> = {};
+function* condaDependencies(lines: string[]) {
   let inDependencies = false;
-  let dependencyItemIndent: number | null = null;
-
-  for (const line of content.split("\n")) {
+  let indent: number | undefined;
+  for (const [index, line] of lines.entries()) {
     if (!inDependencies) {
       inDependencies = PYTHON_PATTERNS.CONDA_DEPENDENCIES_SECTION.test(line);
       continue;
     }
-
     if (PYTHON_PATTERNS.CONDA_TOP_LEVEL_SECTION.test(line)) break;
-
-    const itemMatch = line.match(PYTHON_PATTERNS.CONDA_DEPENDENCY_ITEM);
-    if (!itemMatch) continue;
-
-    const itemIndent = itemMatch[1].length;
-    if (dependencyItemIndent === null) {
-      dependencyItemIndent = itemIndent;
-    }
-    if (itemIndent !== dependencyItemIndent) continue;
-
-    const parsed = parseCondaDependencySpec(itemMatch[2]);
-    if (!parsed) continue;
-
-    dependencies[parsed.name] = parsed.version;
+    const item = PYTHON_PATTERNS.CONDA_DEPENDENCY_ITEM.exec(line);
+    if (!item) continue;
+    indent ??= item[1].length;
+    if (item[1].length !== indent) continue;
+    const parsed = parseCondaDependencySpec(item[2]);
+    if (parsed) yield { ...parsed, index, indent: item[1] };
   }
+}
 
+export const parseManifest = (filePath: string, content: string): DependencyManifest => {
+  const type = detectManifestType(filePath);
+  if (type === "pyproject") return readPyproject(filePath, content);
+  if (type === "pipfile") {
+    const packages = content.match(PYTHON_PATTERNS.PIPFILE_PACKAGES)?.[1] ?? "";
+    const dependencies = readDependencies(packages, (line) => {
+      const field = tomlDependency(line);
+      return field ? [field.key, field.value] : null;
+    });
+    return { filePath, dependencies };
+  }
+  if (type === "conda") {
+    const dependencies: Record<string, string> = {};
+    for (const { name, version } of condaDependencies(content.split("\n"))) {
+      dependencies[name] = version;
+    }
+    return { filePath, dependencies };
+  }
+  const dependencies = readDependencies(content, parseRequirementLine);
   return { filePath, dependencies };
 };
 
-export const parseManifest = (filePath: string, content: string): DependencyManifest => {
-  if (filePath.endsWith(MANIFEST_FILES.REQUIREMENTS)) return readRequirementsTxt(filePath, content);
-  if (filePath.endsWith(MANIFEST_FILES.PYPROJECT)) return readPyprojectToml(filePath, content);
-  const isConda = CONDA_MANIFEST_FILES.some((file) => filePath.endsWith(file));
-  if (isConda) return readCondaEnvironment(filePath, content);
-  if (filePath.endsWith(MANIFEST_FILES.PIPFILE)) return readPipfile(filePath, content);
-  return readRequirementsTxt(filePath, content);
+export const updateManifest = (
+  type: PythonManifestType,
+  content: string,
+  manifest: DependencyManifest,
+): string => {
+  const { dependencies } = manifest;
+  if (type === "pyproject") return updatePyproject(content, manifest);
+  if (type === "pipfile") {
+    const entries = Object.entries(dependencies).map(([name, version]) => `${name} = "${version}"`);
+    const packages = `[packages]\n${entries.join("\n")}\n\n`;
+    return content.replace(PYTHON_PATTERNS.PIPFILE_PACKAGES, packages);
+  }
+  const lines = content.split("\n");
+  if (type === "requirements") {
+    return lines.map((line) => updatePyprojectDependencySpec(line, dependencies)).join("\n");
+  }
+  for (const { index, name, indent, suffix } of condaDependencies(lines)) {
+    const next = dependencies[name];
+    if (next) lines[index] = `${indent}- ${name}${next}${suffix}`;
+  }
+  return lines.join("\n");
 };

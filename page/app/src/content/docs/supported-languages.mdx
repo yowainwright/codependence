@@ -35,10 +35,6 @@ These entries update image, action, chart, provider, or module references rather
 | Kustomize | `kustomize` | Image versions in `kustomization.yaml` or `kustomization.yml` |
 | Terraform | `terraform` | Provider and module versions in `.tf` files |
 
-CircleCI, Compose, Helm, Kubernetes, Kustomize, and Terraform require explicit version objects in `verbose` mode. For a project with multiple managers, [see the pnpm and Go recipe](/docs/recipes/#check-a-web-app-and-a-go-service).
-
-Compose updates direct `services.*.image` tags in block mappings with unquoted keys. Interpolation, aliases, and digests are unsupported.
-
 ## Update examples
 
 The examples below assume Codependence is installed. Run each command from the directory containing `.codependencerc`. The first command previews the edit. The second applies it.
