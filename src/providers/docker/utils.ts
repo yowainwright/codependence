@@ -13,7 +13,7 @@ import type {
   DockerVersionTag,
   ResolvedDependencyVersions,
 } from "../types";
-import { appendDependencyVersion } from "../utils";
+import { appendDependencyVersion, latestVersionTag } from "../utils";
 import {
   DOCKER_AUTH_HOSTS,
   DOCKER_BEARER_PREFIX,
@@ -154,17 +154,20 @@ export const readRegistryToken = async (
   return token;
 };
 
-export const readTags = async (
+export const appendTags = async (
   response: Response,
   image: DockerRegistryImage,
-): Promise<string[]> => {
+  tags: string[],
+): Promise<void> => {
   const errorMessage = `Docker registry returned invalid tags JSON for ${image.displayName}`;
   const body = (await readRegistryJson(response, errorMessage)) as DockerTagsResponse;
   if (!Array.isArray(body.tags)) {
     throw new Error(`Docker registry returned invalid tags for ${image.displayName}`);
   }
 
-  return body.tags.filter((tag): tag is string => typeof tag === "string");
+  for (const tag of body.tags) {
+    if (typeof tag === "string") tags[tags.length] = tag;
+  }
 };
 
 export const assertRegistryResponse = (response: Response, image: DockerRegistryImage): void => {
@@ -214,7 +217,7 @@ export const nextTagsUrl = (
 };
 
 export const assertResolvableTag = (packageName: string, version: string): void => {
-  if (parseVersionTag(version)) return;
+  if (DOCKER_PATTERNS.VERSION_TAG.test(version)) return;
   throw new Error(`Docker cannot safely resolve mutable tag ${packageName}:${version}`);
 };
 
@@ -227,9 +230,8 @@ export const latestCompatibleTag = (
   if (!current)
     throw new Error(`Docker cannot safely resolve tag ${packageName}:${currentVersion}`);
 
-  const candidates = tags.map(parseVersionTag).filter((tag) => matchingVersionTag(tag, current));
-  const latest = candidates.concat().sort(compareVersionTags)[0];
-  if (latest) return latest.name;
+  const latest = latestVersionTag(tags, (name) => parseVersionTag(name, current));
+  if (latest) return latest;
 
   throw new Error(`No compatible Docker tags found for ${packageName}:${currentVersion}`);
 };
@@ -308,38 +310,19 @@ export const parseManifest = (filePath: string, content: string): DependencyMani
   return manifest;
 };
 
-const parseVersionTag = (name: string): DockerVersionTag | null => {
+const parseVersionTag = (name: string, current?: DockerVersionTag): DockerVersionTag | null => {
   const match = name.match(DOCKER_PATTERNS.VERSION_TAG);
   if (!match) return null;
 
+  const prefix = match[1];
+  const suffix = match[4];
+  const differentFormat = current && (prefix !== current.prefix || suffix !== current.suffix);
+  if (differentFormat) return null;
   const parts = match[2].split(".").map(Number);
-  return {
-    name,
-    parts,
-    prefix: match[1],
-    specificity: parts.length,
-    suffix: match[4],
-  };
-};
-
-const compareVersionTags = (left: DockerVersionTag, right: DockerVersionTag): number => {
-  const index = left.parts.findIndex((part, partIndex) => part !== right.parts[partIndex]);
-  if (index === -1) return right.specificity - left.specificity;
-
-  const rightPart = right.parts[index] || 0;
-  const leftPart = left.parts[index] || 0;
-  return rightPart - leftPart;
-};
-
-const matchingVersionTag = (
-  candidate: DockerVersionTag | null,
-  current: DockerVersionTag,
-): candidate is DockerVersionTag => {
-  if (!candidate) return false;
-  const hasCompatibleSpecificity = candidate.specificity >= current.specificity;
-  const hasMatchingFormat =
-    candidate.prefix === current.prefix && candidate.suffix === current.suffix;
-  return hasCompatibleSpecificity && hasMatchingFormat;
+  const specificity = parts.length;
+  const tooShort = current && specificity < current.specificity;
+  if (tooShort) return null;
+  return { name, parts, prefix, specificity, suffix };
 };
 
 const trustedAuthUrl = (image: DockerRegistryImage, realm: string): URL => {

@@ -12,7 +12,7 @@ import {
   PYTHON_MANIFEST_FILES,
   PYTHON_PACKAGE_MANAGERS,
 } from "./constants";
-import type { DependencyManifest, LanguageDetectionResult } from "./types";
+import type { DependencyManifest, LanguageDetectionResult, ParsedVersionTag } from "./types";
 import { parseJSON } from "../config/utils";
 import type { ProviderLanguage } from "../types";
 
@@ -46,6 +46,25 @@ export const appendDependencyVersion = (
   const current = versions[name];
   current[current.length] = version;
   manifest.dependencies[name] = version;
+};
+
+export const latestVersionTag = (
+  names: string[],
+  parse: (name: string) => ParsedVersionTag | null,
+): string | null => {
+  const candidates: ParsedVersionTag[] = [];
+  for (const name of names) {
+    const tag = parse(name);
+    if (tag) candidates[candidates.length] = tag;
+  }
+  let best = candidates[0];
+  if (!best) return null;
+  for (const tag of candidates) {
+    const mixedPrecision = tag.parts.length !== best.parts.length;
+    if (mixedPrecision) return candidates.toSorted(compareVersionTags)[0].name;
+    if (compareVersionTags(tag, best) < 0) best = tag;
+  }
+  return best.name;
 };
 
 export const detectNodePackageManager = (rootDir: string): string => {
@@ -176,6 +195,17 @@ function* detectInfrastructure(rootDir: string): Generator<LanguageDetectionResu
   if (existsSync(join(rootDir, HELM_CHART))) yield detection(HELM, [HELM_CHART]);
   if (hasTerraformManifests(rootDir)) yield detection(TERRAFORM);
 }
+
+const compareVersionTags = (left: ParsedVersionTag, right: ParsedVersionTag): number => {
+  for (let i = 0; i < left.parts.length; i++) {
+    const part = left.parts[i];
+    const other = right.parts[i];
+    if (part === other) continue;
+    const rightPart = other ?? 0;
+    return rightPart - part;
+  }
+  return right.specificity - left.specificity;
+};
 
 const detection = (
   language: ProviderLanguage,

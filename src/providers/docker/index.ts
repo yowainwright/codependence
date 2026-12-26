@@ -32,7 +32,7 @@ import {
   isTransientRegistryFailure,
   assertRegistryResponse,
   readRegistryToken,
-  readTags,
+  appendTags,
   nextTagsUrl,
   assertResolvableTag,
   latestCompatibleTag,
@@ -128,23 +128,6 @@ export class DockerProvider implements DependencyProvider {
     throw new Error(`Docker registry pagination limit exceeded for ${image.displayName}`);
   }
 
-  private async collectTags(
-    image: DockerRegistryImage,
-    url: string,
-    authorization: string | undefined,
-    visited: Set<string>,
-  ): DockerTagsPromise {
-    this.assertUnvisited(image, url, visited);
-    visited.add(url);
-    const page = await this.requestTagsPage(image, url, authorization);
-    const tags = await readTags(page.response, image);
-    const nextUrl = nextTagsUrl(page.response, url, image);
-    if (!nextUrl) return tags;
-
-    const remaining = await this.collectTags(image, nextUrl, page.authorization, visited);
-    return tags.concat(remaining);
-  }
-
   async getLatestVersion(packageName: string, currentVersion?: string) {
     if (!currentVersion) {
       throw new Error(`Docker latest resolution requires a current tag for ${packageName}`);
@@ -156,11 +139,20 @@ export class DockerProvider implements DependencyProvider {
     return latest;
   }
 
-  async getAllVersions(packageName: string) {
+  async getAllVersions(packageName: string): DockerTagsPromise {
     const image = resolveRegistryImage(packageName);
-    const initialUrl = tagsUrl(image);
     const visited = new Set<string>();
-    const tags = await this.collectTags(image, initialUrl, undefined, visited);
+    const tags: string[] = [];
+    let url: string | null = tagsUrl(image);
+    let authorization: string | undefined;
+    while (url) {
+      this.assertUnvisited(image, url, visited);
+      visited.add(url);
+      const page = await this.requestTagsPage(image, url, authorization);
+      await appendTags(page.response, image, tags);
+      authorization = page.authorization;
+      url = nextTagsUrl(page.response, url, image);
+    }
     return tags;
   }
 
