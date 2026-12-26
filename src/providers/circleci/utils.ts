@@ -1,7 +1,6 @@
 import type { DependencyManifest } from "../types";
 import {
-  appendDependencyVersion,
-  emptyInfraManifest,
+  infraManifest,
   parseTaggedImage,
   readYamlFieldLine,
   readYamlScalarLine,
@@ -15,6 +14,20 @@ export const capabilities = {
   supportsPreciseMode: false,
   versionStrategy: "exact",
 } as const;
+
+export const parseManifest = (filePath: string, content: string): DependencyManifest =>
+  infraManifest(filePath, circleDependencies(content.split("\n")));
+
+export const updateManifest = (content: string, manifest: DependencyManifest): string => {
+  const lines = content.split("\n");
+  for (const { name, index, field, separator, writable } of circleDependencies(lines)) {
+    if (!writable) continue;
+    const version = manifest.dependencies[name];
+    if (!version) continue;
+    lines[index] = updateScalarRange(lines[index], field, `${name}${separator}${version}`);
+  }
+  return lines.join("\n");
+};
 
 function* circleDependencies(lines: string[]) {
   let inOrbs = false;
@@ -40,23 +53,4 @@ const circleReference = (field: YamlFieldLine & { value: string }, inOrbs: boole
   const orb = CIRCLECI_PATTERNS.ORB_REFERENCE.exec(field.value);
   if (!orb) return;
   return { name: orb[1], version: orb[2], separator: "@", writable: true };
-};
-
-export const parseManifest = (filePath: string, content: string): DependencyManifest => {
-  const manifest = emptyInfraManifest(filePath);
-  for (const { name, version } of circleDependencies(content.split("\n"))) {
-    appendDependencyVersion(manifest, name, version);
-  }
-  return manifest;
-};
-
-export const updateManifest = (content: string, manifest: DependencyManifest): string => {
-  const lines = content.split("\n");
-  for (const { name, index, field, separator, writable } of circleDependencies(lines)) {
-    if (!writable) continue;
-    const version = manifest.dependencies[name];
-    if (!version) continue;
-    lines[index] = updateScalarRange(lines[index], field, `${name}${separator}${version}`);
-  }
-  return lines.join("\n");
 };
