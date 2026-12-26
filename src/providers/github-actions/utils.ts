@@ -8,6 +8,7 @@ import type {
   ParsedVersionTag,
   ResolvedDependencyVersions,
 } from "../types";
+import { latestVersionTag } from "../utils";
 import {
   GITHUB_ACTIONS_PATTERNS,
   SAFE_VERSION_LABEL,
@@ -40,12 +41,8 @@ export const rememberVersionLabel = (packageName: string, version: string, label
   resolvedVersionLabels.set(key, label);
 };
 
-export const latestStableTag = (tags: string[]): string | null => {
-  const candidates = tags.map(parseVersionTag);
-  const stableTags = candidates.filter((tag): tag is ParsedVersionTag => tag !== null);
-  const sortedTags = stableTags.concat().sort(compareVersionTags);
-  return sortedTags[0]?.name || null;
-};
+export const latestStableTag = (tags: string[]): string | null =>
+  latestVersionTag(tags, parseVersionTag);
 
 export const apiHeaders = (token?: string): Record<string, string> => {
   const headers = {
@@ -231,13 +228,6 @@ const parseVersionTag = (name: string): ParsedVersionTag | null => {
   const parts = versionParts.map((part) => Number(part || 0));
   const specificity = versionParts.filter(Boolean).length;
   return { name, parts, specificity };
-};
-
-const compareVersionTags = (left: ParsedVersionTag, right: ParsedVersionTag): number => {
-  const differenceIndex = left.parts.findIndex((part, index) => part !== right.parts[index]);
-  if (differenceIndex === -1) return right.specificity - left.specificity;
-
-  return right.parts[differenceIndex] - left.parts[differenceIndex];
 };
 
 const updateVersionComment = (suffix: string, label?: string): string => {
