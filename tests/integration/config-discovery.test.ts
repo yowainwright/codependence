@@ -194,6 +194,16 @@ invalidCases.forEach(({ name, files, error }) => {
   });
 });
 
+test("installed CLI leaves dependencies unchanged with an empty codependencies list", () => {
+  const files = { ".codependencerc": '{"files":["app/package.json"],"codependencies":[]}' };
+  const root = createProject(workspace, files);
+  const result = runCli(join(binDirectory, "codependence"), root, ["--update", "--format", "json"]);
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).dependencies, []);
+  assertUnchanged(root, { "app/package.json": manifest, ...files });
+});
+
 test("installed CLI accepts an explicit config relative to the working directory", () => {
   const files = { ".codependencerc": config };
   const root = createProject(workspace, files);

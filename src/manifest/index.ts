@@ -1033,7 +1033,7 @@ const unsupportedResolutionMessage = (language: string): string =>
 const unsupportedMixedResolutionMessage = (): string =>
   "Latest resolution currently supports one provider at a time. Use explicit object pins or run one provider language per invocation.";
 
-const resolveEffectiveMode = ({
+export const resolveEffectiveMode = ({
   codependencies,
   mode,
   permissive,
@@ -1043,7 +1043,7 @@ const resolveEffectiveMode = ({
   const hasExplicitPermissive = permissive !== undefined;
   if (hasExplicitPermissive) return "verbose";
 
-  const hasCodependencies = Boolean(codependencies?.length);
+  const hasCodependencies = Array.isArray(codependencies);
   return hasCodependencies ? "verbose" : "precise";
 };
 

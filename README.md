@@ -704,7 +704,7 @@ codependence --mode precise --codependencies react --update
 ```
 
 > [!NOTE]
-> If `mode` is omitted, Codependence defaults to `verbose` when `codependencies` are listed and `precise` when no `codependencies` are listed.
+> By default, omitting `codependencies` checks all packages (`precise`). An empty list (`[]`) checks none (`verbose`).
 
 ---
 
@@ -1563,7 +1563,8 @@ Stable releases also provide standalone Homebrew binaries for macOS and Linux th
 
 The v1 CLI keeps the final pre-1.0 contract from `0.3.1`: the `codependence`
 and `cdp` binaries, pre-1.0 CLI flags, flat configuration and embedded `package.json` settings,
-and listed-only `codependencies` behavior. The named `script` export retains
+and listed-only `codependencies` behavior. An empty list [selects nothing by default](#mode).
+The named `script` export retains
 the pre-1.0 non-throwing API. Use `checkFiles` or `codependence` when callers
 need v1 errors and version-diff results.
 
