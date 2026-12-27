@@ -15,6 +15,7 @@ This tool aims to provide a precise dependency management in a way that is maint
 - Be terse. No preamble, request-parroting, sign-offs, or obvious next steps.
 - State uncertainty plainly. Do not fake confidence.
 - Before editing, name the exact source, file, tool, API, or pattern being used.
+- Ask questions directly in chat. Never queue them or use asynchronous question prompts.
 - If the default path is unclear, ask one precise question instead of listing options.
 - If the user pushes back, use a short grill: 2 focused questions max.
 
