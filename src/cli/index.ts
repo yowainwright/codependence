@@ -10,8 +10,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger, logger } from "../observability";
 import type { Logger } from "../observability/types";
-import { checkFiles } from "../manifest";
-import { versionCache } from "../manifest";
+import { checkFiles, resolveEffectiveMode, versionCache } from "../manifest";
 import {
   createSpinner,
   cyan,
@@ -1256,18 +1255,9 @@ const publicConfigOptions = (options: Options): Record<string, unknown> =>
   Object.fromEntries(Object.entries(options).filter(([key]) => !INTERNAL_OPTION_FIELDS.has(key)));
 
 const withDefaultMode = (options: Options): Options => {
-  const hasConfiguredMode = Boolean(options.targets || options.mode);
-  if (hasConfiguredMode) return options;
-
-  const hasCodependencies = Boolean(options.codependencies?.length);
-  if (options.permissive) return Object.assign({}, options, { mode: "precise" });
-  const hasExplicitPermissive = options.permissive !== undefined;
-  const shouldUseVerboseMode = hasExplicitPermissive || hasCodependencies;
-  if (shouldUseVerboseMode) {
-    return Object.assign({}, options, { mode: "verbose" });
-  }
-
-  return Object.assign({}, options, { mode: "precise" });
+  if (options.targets) return options;
+  const mode = resolveEffectiveMode(options);
+  return { ...options, mode };
 };
 
 const createActionStatus = (show: boolean, actionLogger: Logger): ActionStatus => {

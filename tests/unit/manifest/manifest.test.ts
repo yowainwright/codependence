@@ -863,6 +863,22 @@ test("checkFiles => defaults codependencies to 0.x compatible verbose mode", asy
   );
 });
 
+test("checkFiles => an empty codependencies list selects nothing by default", async (t) => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "package.json");
+  const content = readFileSync("tests/fixtures/0.3.1/package.json", "utf8");
+  writeFileSync(path, content);
+  const lookup = t.mock.method(NodeJSProvider.prototype, "getLatestVersion", () =>
+    Promise.resolve("20.0.0"),
+  );
+
+  const diffs = await checkFiles({ rootDir, codependencies: [], update: true, format: "json" });
+
+  assert.strictEqual(lookup.mock.callCount(), 0);
+  assert.deepStrictEqual(diffs, []);
+  assert.strictEqual(readFileSync(path, "utf8"), content);
+});
+
 test("checkFiles => sets exit code for formatted CLI failures", async () => {
   // eslint-disable-next-line legibility/no-single-use-renaming-alias -- Snapshot the original value before the test mutates it.
   const previousExitCode = process.exitCode;
@@ -1171,6 +1187,7 @@ test("checkFiles => defaults to precise mode without codependencies", async () =
       silent: true,
     });
 
+    assert.strictEqual(latestVersionSpy.mock.callCount(), 2);
     assert.deepStrictEqual(result, []);
   } finally {
     latestVersionSpy.mock.restore();
