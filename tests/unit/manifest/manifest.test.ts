@@ -2032,6 +2032,78 @@ test("checkFiles => updates Kustomize image pins", async () => {
   }
 });
 
+const currentVpc = `module "current" {
+  source = "terraform-aws-modules/vpc/aws"
+  version = "5.0.0"
+}
+`;
+const legacyVpc = `module "legacy" {
+  source = "terraform-aws-modules/vpc/aws"
+  version = "4.0.0"
+}
+`;
+
+test("Terraform applies patch limits to each module version in either order", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "main.tf");
+  const codependencies = [{ "terraform-aws-modules/vpc/aws": "5.0.1" }];
+  const options = { rootDir, files: ["main.tf"], codependencies, silent: true };
+  const policy = { ...options, language: "terraform", level: "patch", format: "json" } as const;
+  for (const content of [currentVpc + legacyVpc, legacyVpc + currentVpc]) {
+    writeFileSync(path, content);
+    const preview = await checkFiles({ ...policy, dryRun: true });
+    assert.ok(preview);
+    const updates = preview.map(({ current, willUpdate }) => [current, willUpdate]);
+    assert.deepEqual(Object.fromEntries(updates), { "5.0.0": true, "4.0.0": false });
+    assert.equal(readFileSync(path, "utf8"), content);
+    await checkFiles({ ...policy, update: true });
+    assert.equal(readFileSync(path, "utf8"), content.replace("5.0.0", "5.0.1"));
+  }
+});
+
+const terraformModules =
+  currentVpc +
+  legacyVpc +
+  'module "cache" {\n  source = "git::https://github.com/acme/redis.git?ref=7.0.0"\n}\n';
+
+const repeatedPins = [
+  {
+    language: "circleci",
+    file: ".circleci/config.yml",
+    name: "redis",
+    content:
+      "jobs:\n  test:\n    docker:\n      - image: node:20\n      - image: redis:7.0.0\n" +
+      "  build:\n    docker:\n      - image: node:22\n",
+  },
+  {
+    language: "kustomize",
+    file: "kustomization.yaml",
+    name: "redis",
+    content:
+      'images:\n  - name: old\n    newName: node\n    newTag: "20"\n' +
+      '  - name: new\n    newName: node\n    newTag: "22"\n  - name: redis\n    newTag: "7.0.0"\n',
+  },
+  {
+    language: "terraform",
+    file: "main.tf",
+    name: "github.com/acme/redis",
+    content: terraformModules,
+  },
+] as const;
+
+repeatedPins.forEach(({ language, file, name, content }) => {
+  test(`${language} preserves unrelated repeated versions when updating a pin`, async () => {
+    const rootDir = createTestDirectory();
+    const path = join(rootDir, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+    const codependencies = [{ [name]: "7.0.1" }];
+    const files = [file];
+    await checkFiles({ rootDir, language, files, codependencies, update: true, silent: true });
+    assert.equal(readFileSync(path, "utf8"), content.replace("7.0.0", "7.0.1"));
+  });
+});
+
 test("checkFiles => updates Terraform provider and module pins", async () => {
   const tempDir = createTestDirectory();
   const manifestPath = join(tempDir, "main.tf");

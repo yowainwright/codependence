@@ -6,6 +6,7 @@ import {
   isSafeImageName,
   isSafeImageVersion,
   readYamlList,
+  targetVersionFor,
   updateScalarRange,
   type YamlListItem,
 } from "../infra/utils";
@@ -21,10 +22,12 @@ export const parseManifest = (filePath: string, content: string): DependencyMani
 
 export const updateManifest = (content: string, manifest: DependencyManifest): string => {
   const lines = content.split("\n");
-  for (const { name, field } of kustomizeImages(lines)) {
-    const version = manifest.dependencies[name];
-    if (!version) continue;
-    lines[field.line] = updateScalarRange(lines[field.line], field, version);
+  const { dependencies, resolvedDependencyVersions } = manifest;
+  for (const { name, version, field } of kustomizeImages(lines)) {
+    const next = targetVersionFor(name, version, dependencies, resolvedDependencyVersions);
+    const unchanged = !next || next === version;
+    if (unchanged) continue;
+    lines[field.line] = updateScalarRange(lines[field.line], field, next);
   }
   return lines.join("\n");
 };

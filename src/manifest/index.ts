@@ -1077,8 +1077,11 @@ const normalizeCheckFiles = (options: CheckFiles): NormalizedCheckFiles => {
   );
 };
 
-const repeatedHelmNames = ({ provider, manifest }: LoadedManifest): string[] => {
-  if (!(provider instanceof HelmProvider)) return [];
+const usesExplicitSemverPins = ({ capabilities }: DependencyProvider): boolean =>
+  !capabilities.supportsLatestResolution && capabilities.versionStrategy === "semver";
+
+const repeatedPinNames = ({ provider, manifest }: LoadedManifest): string[] => {
+  if (!usesExplicitSemverPins(provider)) return [];
   const entries = Object.entries(manifest.dependencyVersions ?? {});
   return entries.flatMap(([name, versions]) => (versions.length > 1 ? [name] : []));
 };
@@ -1101,7 +1104,7 @@ const resolveFileCheckVersions = async (context: FileCheckContext): Promise<File
   const perVersionNames =
     options.language === LANGUAGES.JAVA
       ? Object.keys(versionMap)
-      : manifests.flatMap(repeatedHelmNames);
+      : manifests.flatMap(repeatedPinNames);
   const resolutions = versionResolver.resolvedDependencyVersions;
   for (const name of perVersionNames) {
     if (!Object.hasOwn(versionMap, name)) continue;
@@ -1309,7 +1312,7 @@ const reportDependencyIssues = (updates: DepsToUpdate, options: NormalizedCheckF
   return true;
 };
 
-const selectedHelmVersions = (
+const selectedPinVersions = (
   manifest: DependencyManifest,
   changes: DepToUpdateItem[],
 ): ResolvedDependencyVersions => {
@@ -1337,8 +1340,8 @@ const applyManifestUpdates = async (
   const { depList } = updates;
   const source = deps ? { ...manifest, dependencies: {} } : manifest;
   const updatedManifest = constructJson(source, updates, options.debug);
-  if (provider instanceof HelmProvider) {
-    updatedManifest.resolvedDependencyVersions = selectedHelmVersions(manifest, depList);
+  if (usesExplicitSemverPins(provider)) {
+    updatedManifest.resolvedDependencyVersions = selectedPinVersions(manifest, depList);
   } else if (manifest.dependencyVersions) {
     const manifestOnly = !provider.capabilities.supportsLatestResolution;
     preserveRecordedVersions(updatedManifest, depList, manifestOnly);

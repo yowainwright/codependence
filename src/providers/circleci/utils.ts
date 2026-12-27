@@ -4,6 +4,7 @@ import {
   parseTaggedImage,
   readYamlFieldLine,
   readYamlScalarLine,
+  targetVersionFor,
   updateScalarRange,
   type YamlFieldLine,
 } from "../infra/utils";
@@ -20,11 +21,13 @@ export const parseManifest = (filePath: string, content: string): DependencyMani
 
 export const updateManifest = (content: string, manifest: DependencyManifest): string => {
   const lines = content.split("\n");
-  for (const { name, index, field, separator, writable } of circleDependencies(lines)) {
+  const { dependencies, resolvedDependencyVersions } = manifest;
+  for (const { name, version, index, field, separator, writable } of circleDependencies(lines)) {
     if (!writable) continue;
-    const version = manifest.dependencies[name];
-    if (!version) continue;
-    lines[index] = updateScalarRange(lines[index], field, `${name}${separator}${version}`);
+    const next = targetVersionFor(name, version, dependencies, resolvedDependencyVersions);
+    const unchanged = !next || next === version;
+    if (unchanged) continue;
+    lines[index] = updateScalarRange(lines[index], field, `${name}${separator}${next}`);
   }
   return lines.join("\n");
 };

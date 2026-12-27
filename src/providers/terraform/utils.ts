@@ -1,5 +1,11 @@
 import type { DependencyManifest } from "../types";
-import { hasTemplate, infraManifest, updateScalarRange, type ScalarRange } from "../infra/utils";
+import {
+  hasTemplate,
+  infraManifest,
+  targetVersionFor,
+  updateScalarRange,
+  type ScalarRange,
+} from "../infra/utils";
 import { TERRAFORM_PATTERNS } from "./constants";
 
 interface Assignment extends ScalarRange {
@@ -13,9 +19,6 @@ interface TerraformBlock {
   version?: Assignment;
 }
 
-const TERRAFORM_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
-const TERRAFORM_VERSION_PATTERN = new RegExp("^[~\\x3e\\x3c=!,.\\sA-Za-z0-9_-]+$");
-
 export const capabilities = {
   supportsLatestResolution: false,
   supportsPreciseMode: false,
@@ -27,9 +30,11 @@ export const parseManifest = (filePath: string, content: string): DependencyMani
 
 export const updateManifest = (content: string, manifest: DependencyManifest): string => {
   const lines = content.split("\n");
-  for (const { name, field, url } of terraformDependencies(lines)) {
-    const next = manifest.dependencies[name];
-    if (!next) continue;
+  const { dependencies, resolvedDependencyVersions } = manifest;
+  for (const { name, version, field, url } of terraformDependencies(lines)) {
+    const next = targetVersionFor(name, version, dependencies, resolvedDependencyVersions);
+    const unchanged = !next || next === version;
+    if (unchanged) continue;
     if (url) url.searchParams.set("ref", next);
     const value = url ? `git::${url}` : next;
     lines[field.line] = updateScalarRange(lines[field.line], field, value);
@@ -40,7 +45,7 @@ export const updateManifest = (content: string, manifest: DependencyManifest): s
 export const isSafeTerraformName = (value: string | undefined): value is string => {
   if (!value) return false;
   if (hasTemplate(value)) return false;
-  return TERRAFORM_NAME_PATTERN.test(value);
+  return TERRAFORM_PATTERNS.PACKAGE_NAME.test(value);
 };
 
 function* terraformDependencies(lines: string[]) {
@@ -103,7 +108,7 @@ const gitDependency = (source: Assignment, version?: Assignment) => {
 const isSafeTerraformVersion = (value: string | null | undefined): value is string => {
   if (!value) return false;
   if (hasTemplate(value)) return false;
-  return TERRAFORM_VERSION_PATTERN.test(value);
+  return TERRAFORM_PATTERNS.VERSION.test(value);
 };
 
 const braceDelta = (line: string): number => {

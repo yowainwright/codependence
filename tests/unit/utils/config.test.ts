@@ -168,6 +168,27 @@ describe("Config Loading", () => {
       });
     });
 
+    test("YAML keeps colons in Java coordinates and separates version pins", () => {
+      const rcPath = join(tmpDir, ".codependencerc.yaml");
+      const config = [
+        "targets:",
+        "  - manager: maven",
+        "    mode: precise",
+        "    codependencies:",
+        "      - g:a",
+        '      - g:b: "2"',
+        '      - { g:c: "3" }',
+        "  - manager: gradle",
+        '    codependencies: [g:a, g:b: "2", {"g:c":"3"}]',
+      ];
+      writeFileSync(rcPath, config.join("\n"));
+      const codependencies = ["g:a", { "g:b": "2" }, { "g:c": "3" }];
+      assert.deepEqual(loadConfig(rcPath)?.config.targets, [
+        { manager: "maven", mode: "precise", codependencies },
+        { manager: "gradle", codependencies },
+      ]);
+    });
+
     test("should load JSON syntax from a YAML config file", () => {
       const rcPath = join(tmpDir, ".codependencerc.yaml");
       const config = { config: { api: { path: "go.mod", manager: "go" } } };

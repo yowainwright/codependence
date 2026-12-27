@@ -17,8 +17,12 @@ export const JAVA_PATTERNS = {
   PRERELEASE_QUALIFIER:
     /(?:^|[.\-_+]|(?<=\d))(?:alpha|beta|milestone|rc|cr|snapshot|preview|pre|ea|dev|m(?=\d))[.\-_]?\d*/gi,
   TOML_SECTION: /^\s*\[([\w."'\s-]+)\]\s*(?:#.*)?$/,
+  TOML_PLUGIN_PATH: /^plugins(?:\.|$)/,
+  TOML_LIBRARY_VERSION_PATH: /^libraries\..+\.version(?:\.ref)?$/,
+  TOML_KEY_QUOTES_AND_WHITESPACE: /["'\s]/g,
   TOML_COMMENT: /"[^"]*"|'[^']*'|(#.*$)/g,
   TOML_STRING: /^(["'])([^"'\n]*)\1/,
+  TOML_REF: /[.{,]\s*["']?ref["']?\s*=\s*(["'])([^"'\n]*)\1/g,
   TOML_FIELD:
     /(?:^|[{,])\s*["']?(module|group|name|version|ref)(?:["']?\s*(?:\.|=\s*\{)\s*["']?(ref))?["']?\s*=\s*(["'])([^"'\n]*)\3/g,
   GRADLE_TOKEN:

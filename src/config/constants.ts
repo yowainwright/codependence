@@ -10,6 +10,7 @@ export const CONFIG_FILES = [
 ] as const;
 
 export const CONFIG_FILE_NAMES = CONFIG_FILES as readonly string[];
+export const YAML_WHITESPACE = /\s/;
 
 export const VALID_LANGUAGES = [
   LANGUAGES.COMPOSE,

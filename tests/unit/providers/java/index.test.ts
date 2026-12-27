@@ -405,9 +405,12 @@ test("an edit cannot change the project version or a catalog plugin", () => {
 test("catalog shared keys protect nested tables and dotted references", async () => {
   const file = "gradle/libs.versions.toml";
   const library =
-    '[versions]\nkotlin = "2.0.0"\n[libraries]\nstdlib = { module="g:lib", version.ref="kotlin" }\n';
+    '[versions]\nkotlin = "2.0.0"\nother = "1.0"\n' +
+    '[libraries]\nstdlib = { module="g:lib", version.ref="kotlin" }\n';
+  const plugin = '{ id="org.jetbrains.kotlin.jvm", version.ref="kotlin" }';
   const consumers = [
-    '[plugins]\nversion = { id="org.jetbrains.kotlin.jvm", version.ref="kotlin" }',
+    `[plugins]\nversion = ${plugin}`,
+    `[plugins]\n"kotlin.version.ref" = ${plugin}`,
     '[plugins.kotlin-jvm]\nid="org.jetbrains.kotlin.jvm"\nversion.ref="kotlin"',
     '[plugins]\nkotlin-jvm.id="org.jetbrains.kotlin.jvm"\nkotlin-jvm.version.ref="kotlin"',
     '[plugins."kotlin-jvm"]\nid="org.jetbrains.kotlin.jvm"\nversion . ref="kotlin"',
@@ -424,8 +427,9 @@ test("catalog shared keys protect nested tables and dotted references", async ()
       assert.equal(readFileSync(join(options.rootDir, file), "utf8"), original);
     }
   };
-  const plugin = 'plugins.kotlin-jvm = { id="org.jetbrains.kotlin.jvm", version.ref="kotlin" }\n';
-  await checkCatalog(plugin + library);
+  const other = '{ id="org.example.other", version.ref="other" }';
+  await checkCatalog(`plugins.kotlin-jvm = ${plugin}\n${library}`);
+  await checkCatalog(`plugins = { jvm = ${plugin}, other = ${other} }\n${library}`);
   for (const consumer of consumers) await checkCatalog(library + consumer);
 });
 
