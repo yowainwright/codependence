@@ -10,7 +10,19 @@ import type { ConfiguredManager, ProviderLanguage } from "../types";
 
 export const SCOPED_PACKAGE_PATTERN = /^(?:@([^/]+?)[/])?([^/]+?)$/;
 export const PACKAGE_NAME_EXCLUSIONS = ["node_modules", "favicon.ico"];
-export const VERSION_PREFIXES = ["==", ">=", "<=", "~=", ">", "<", "=", "^", "~"] as const;
+export const VERSION_PREFIXES = [
+  "==",
+  ">=",
+  "<=",
+  "~=",
+  "~> ",
+  "~>",
+  ">",
+  "<",
+  "=",
+  "^",
+  "~",
+] as const;
 export const REPEATING_VERSION_PREFIXES = ["^", "~"] as const;
 export const STRICT_INEQUALITY_VERSION_PREFIXES = [">", "<"] as const;
 

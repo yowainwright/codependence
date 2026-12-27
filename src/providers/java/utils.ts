@@ -383,6 +383,9 @@ const descend = (nodes: XmlElement[], tag: string): XmlElement[] =>
 const matchingChildren = (element: XmlElement, tag: string) =>
   element.children.filter(({ name }) => name === tag);
 
+const catalogAlias = (alias: string): string =>
+  alias.replace(JAVA_PATTERNS.TOML_ALIAS_SEPARATOR, ".");
+
 const collectCatalogOccurrences = (
   content: string,
   blocked: Set<string>,
@@ -390,7 +393,7 @@ const collectCatalogOccurrences = (
   const entries = tomlEntries(content);
   const versionSpans = sectionEntries(entries, "versions").flatMap((entry) => {
     const span = tomlString(entry);
-    return span ? [[entry.key, span] as const] : [];
+    return span ? [[catalogAlias(entry.key), span] as const] : [];
   });
   const versions = new Map(versionSpans);
   for (const entry of entries) protectCatalogRefs(entry, blocked);
@@ -406,10 +409,10 @@ const protectCatalogRefs = (entry: JavaManifestEntry, blocked: Set<string>): voi
   if (!protectedPath) return;
   const direct = path.endsWith(".version.ref") ? tomlString(entry) : undefined;
   if (direct) {
-    blocked.add(direct.value);
+    blocked.add(catalogAlias(direct.value));
     return;
   }
-  for (const ref of entry.value.matchAll(JAVA_PATTERNS.TOML_REF)) blocked.add(ref[2]);
+  for (const ref of entry.value.matchAll(JAVA_PATTERNS.TOML_REF)) blocked.add(catalogAlias(ref[2]));
 };
 
 const catalogLibrary = (
@@ -421,7 +424,8 @@ const catalogLibrary = (
   const fields = tomlFields(entry);
   const name = catalogCoordinate(fields);
   if (!name) return;
-  const property = fields.get("version.ref")?.value;
+  const ref = fields.get("version.ref");
+  const property = ref && catalogAlias(ref.value);
   const version = property ? versions.get(property) : fields.get("version");
   if (!version) return;
   if (!isLiteralVersion(version.value)) return;

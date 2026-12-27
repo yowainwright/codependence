@@ -431,6 +431,23 @@ test("catalog shared keys protect nested tables and dotted references", async ()
   await checkCatalog(`plugins.kotlin-jvm = ${plugin}\n${library}`);
   await checkCatalog(`plugins = { jvm = ${plugin}, other = ${other} }\n${library}`);
   for (const consumer of consumers) await checkCatalog(library + consumer);
+  const aliased = library.replaceAll("kotlin", "kotlin-jvm");
+  await checkCatalog(
+    aliased + '[plugins]\njvm = { id="org.jetbrains.kotlin.jvm", version.ref="kotlin_jvm" }',
+  );
+  await checkCatalog(
+    aliased + '[plugins.jvm]\nid="org.jetbrains.kotlin.jvm"\nversion.ref="kotlin.jvm"',
+  );
+});
+
+test("Gradle matches version aliases without rewriting their spelling", () => {
+  const file = "gradle/libs.versions.toml";
+  const catalog =
+    '[versions]\nkotlin-jvm = "2.0.0"\n' +
+    '[libraries]\nstdlib = { module="g:lib", version.ref="kotlin_jvm" }\n';
+  const targets = { "g:lib": "2.1.0" };
+  const updated = rewriteJavaManifest(file, catalog, targets);
+  assert.equal(updated, catalog.replace("2.0.0", "2.1.0"));
 });
 
 test("Maven and Gradle use the owning manager's ordering independent of metadata order", async () => {
@@ -613,15 +630,18 @@ test("catalog offsets ignore comments and rich constraints", () => {
   const content = [
     "[versions]",
     '"lib.v" = "1"',
+    'rich = { strictly="[1,2[", prefer="1.5" }',
     "[libraries]",
     '"a.a" = { module="g:a", version.ref="lib.v" }',
     'b = { module="g:b", version="1" } # old version="0"',
     'c = { module="g:c", version={ strictly="1", prefer="2" } }',
+    'd = { module="g:d", version.ref="rich" }',
   ].join("\r\n");
   const path = "gradle/libs.versions.toml";
   assert.deepEqual(parseManifest(path, content).dependencies, { "g:a": "1", "g:b": "1" });
   const expected = content.replace('= "1"', '= "3"').replace('version="1"', 'version="4"');
-  assert.equal(rewriteJavaManifest(path, content, { "g:a": "3", "g:b": "4" }), expected);
+  const targets = { "g:a": "3", "g:b": "4", "g:d": "5" };
+  assert.equal(rewriteJavaManifest(path, content, targets), expected);
 });
 
 test("reactor parents are local and inherited references block a parent edit", async () => {
