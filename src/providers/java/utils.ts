@@ -393,24 +393,23 @@ const collectCatalogOccurrences = (
     return span ? [[entry.key, span] as const] : [];
   });
   const versions = new Map(versionSpans);
-  for (const entry of entries) {
-    const ref = protectedCatalogRef(entry);
-    if (ref) blocked.add(ref.value);
-  }
+  for (const entry of entries) protectCatalogRefs(entry, blocked);
   const libraries = sectionEntries(entries, "libraries");
   return libraries.flatMap((entry) => catalogLibrary(entry, versions) ?? []);
 };
 
-const protectedCatalogRef = (entry: JavaManifestEntry): JavaVersionSpan | undefined => {
+const protectCatalogRefs = (entry: JavaManifestEntry, blocked: Set<string>): void => {
   const path = entry.section ? entry.section + "." + entry.key : entry.key;
-  if (!/^(plugins|libraries)\./.test(path)) return undefined;
-  if (path.startsWith("plugins.")) {
-    const inline = tomlFields(entry).get("version.ref");
-    if (inline) return inline;
+  const plugin = JAVA_PATTERNS.TOML_PLUGIN_PATH.test(path);
+  const libraryVersion = JAVA_PATTERNS.TOML_LIBRARY_VERSION_PATH.test(path);
+  const protectedPath = plugin || libraryVersion;
+  if (!protectedPath) return;
+  const direct = path.endsWith(".version.ref") ? tomlString(entry) : undefined;
+  if (direct) {
+    blocked.add(direct.value);
+    return;
   }
-  if (path.endsWith(".version.ref")) return tomlString(entry);
-  if (path.endsWith(".version")) return tomlFields(entry).get("ref");
-  return undefined;
+  for (const ref of entry.value.matchAll(JAVA_PATTERNS.TOML_REF)) blocked.add(ref[2]);
 };
 
 const catalogLibrary = (
@@ -442,11 +441,11 @@ const tomlEntries = (content: string): JavaManifestEntry[] => {
   for (const match of content.matchAll(/[^\r\n]+/g)) {
     const line = match[0];
     const header = JAVA_PATTERNS.TOML_SECTION.exec(line);
-    if (header) section = header[1].replace(/["'\s]/g, "");
+    if (header) section = header[1].replace(JAVA_PATTERNS.TOML_KEY_QUOTES_AND_WHITESPACE, "");
     const entry = readTomlAssignment(line, match.index);
     if (!entry) continue;
     const { valueOffset } = entry;
-    const key = entry.key.replace(/["'\s]/g, "");
+    const key = entry.key.replace(JAVA_PATTERNS.TOML_KEY_QUOTES_AND_WHITESPACE, "");
     const value = entry.value.replace(JAVA_PATTERNS.TOML_COMMENT, (text, comment) =>
       comment ? "" : text,
     );

@@ -1,4 +1,5 @@
 import { readFileSync } from "fs";
+import { YAML_WHITESPACE } from "./constants";
 import type { ParsedBlock, ParsedField, ParsedLine } from "./types";
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => {
@@ -42,7 +43,7 @@ export const parseJSON = (content: string): Record<string, unknown> | null => {
 const stripComment = (line: string): string => {
   for (const index of unquotedIndices(line)) {
     if (line[index] !== "#") continue;
-    const separated = index === 0 || /\s/.test(line[index - 1]);
+    const separated = index === 0 || YAML_WHITESPACE.test(line[index - 1]);
     if (separated) return line.slice(0, index).trimEnd();
   }
   return line;
@@ -80,7 +81,10 @@ const unquote = (value: string): string => {
 
 const findSeparator = (value: string): number => {
   for (const index of unquotedIndices(value)) {
-    if (value[index] === ":") return index;
+    if (value[index] !== ":") continue;
+    const separated = index + 1 === value.length || YAML_WHITESPACE.test(value[index + 1]);
+    const separator = separated || isQuoteCharacter(value[0]);
+    if (separator) return index;
   }
   return -1;
 };
@@ -217,7 +221,7 @@ const parseBlockItem = (lines: ParsedLine[], index: number): ParsedBlock | null 
   const { indent, text } = lines[index];
   const item = text.slice(1).trimStart();
   if (!item) return parseNestedBlock(lines, index + 1, indent);
-  const field = parseObjectField(lines, index, item);
+  const field = item.startsWith("{") ? null : parseObjectField(lines, index, item);
   if (!field) return { value: parseArrayItem(item), nextIndex: index + 1 };
 
   const { key, nextIndex } = field;
