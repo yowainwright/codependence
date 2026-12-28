@@ -25,6 +25,7 @@ export const VERSION_PREFIXES = [
 ] as const;
 export const REPEATING_VERSION_PREFIXES = ["^", "~"] as const;
 export const STRICT_INEQUALITY_VERSION_PREFIXES = [">", "<"] as const;
+export const VERSION_EXCLUSION_PREFIX = "!=";
 
 const REPEATING_VERSION_PREFIX_SET = new Set<string>(REPEATING_VERSION_PREFIXES);
 export const VERSION_COMPARISON_PREFIXES = VERSION_PREFIXES.filter(
