@@ -9,7 +9,11 @@ terraform {
 
 module "vpc" {
   source = "terraform-aws-modules/vpc/aws"
+  name = <<-LABEL
+    /* example
+  LABEL
   version = "5.8.1" # module
+  /* actual comment */
 }
 
 module "app" {

@@ -26,7 +26,7 @@ export const capabilities = {
 } as const;
 
 export const parseManifest = (filePath: string, content: string): DependencyManifest =>
-  infraManifest(filePath, terraformDependencies(content.split("\n")));
+  infraManifest(filePath, terraformDependencies(content));
 
 export const assertTerraformConstraints = (
   { dependencyVersions, filePath }: DependencyManifest,
@@ -48,7 +48,7 @@ export const assertTerraformConstraints = (
 export const updateManifest = (content: string, manifest: DependencyManifest): string => {
   const lines = content.split("\n");
   const { dependencies, resolvedDependencyVersions } = manifest;
-  for (const { name, version, field, url } of terraformDependencies(lines)) {
+  for (const { name, version, field, url } of terraformDependencies(content)) {
     const next = targetVersionFor(name, version, dependencies, resolvedDependencyVersions);
     const unchanged = !next || next === version;
     if (unchanged) continue;
@@ -65,7 +65,51 @@ export const isSafeTerraformName = (value: string | undefined): value is string 
   return TERRAFORM_PATTERNS.PACKAGE_NAME.test(value);
 };
 
-function* terraformDependencies(lines: string[]) {
+const quotedEnd = (content: string, code: RegExp, quoted: RegExp) => {
+  const ends = ['"'];
+  let offset = code.lastIndex;
+  let template = false;
+  while (ends.length) {
+    const end = ends.at(-1);
+    quoted.lastIndex = offset;
+    code.lastIndex = offset;
+    const match = end === '"' ? quoted.exec(content) : code.exec(content);
+    if (!match) return { offset: content.length, template: true };
+    const [token, opening] = match;
+    offset = match.index + token.length;
+    const closing = token === end || token === "\n";
+    if (closing) ends.length--;
+    else if (token === '"') ends[ends.length] = token;
+    else if (opening) {
+      ends[ends.length] = "}";
+      template = true;
+    }
+  }
+  return { offset, template };
+};
+
+const maskCommentsAndTemplates = (content: string): string => {
+  const code = new RegExp(TERRAFORM_PATTERNS.CODE_TOKEN);
+  const quoted = new RegExp(TERRAFORM_PATTERNS.STRING_TOKEN);
+  let result = "";
+  let start = 0;
+  for (let match = code.exec(content); match; match = code.exec(content)) {
+    const [token, , comment, heredoc] = match;
+    let mask = Boolean(comment || heredoc);
+    if (token === '"') {
+      const { offset, template } = quotedEnd(content, code, quoted);
+      code.lastIndex = offset;
+      mask = template;
+    }
+    if (!mask) continue;
+    const text = content.slice(match.index, code.lastIndex);
+    result += content.slice(start, match.index) + text.replace(TERRAFORM_PATTERNS.MASK_TEXT, " ");
+    start = code.lastIndex;
+  }
+  return result + content.slice(start);
+};
+
+function* terraformDependencies(content: string) {
   let depth = 0;
   let providersDepth: number | undefined;
   let block: TerraformBlock | undefined;
@@ -77,7 +121,8 @@ function* terraformDependencies(lines: string[]) {
     return provider ? { depth, module: false } : undefined;
   };
 
-  for (const [index, line] of lines.entries()) {
+  const code = maskCommentsAndTemplates(content);
+  for (const [index, line] of code.split("\n").entries()) {
     if (block) readAssignment(block, line, index, depth);
     else block = openBlock(line);
     depth += braceDelta(line);
@@ -129,7 +174,7 @@ const isSafeTerraformVersion = (value: string | null | undefined): value is stri
 };
 
 const braceDelta = (line: string): number => {
-  const withoutStrings = line.replace(/"[^"]*"|'[^']*'/g, "");
+  const withoutStrings = line.replace(TERRAFORM_PATTERNS.QUOTED_STRING, "");
   const opens = (withoutStrings.match(/\{/g) || []).length;
   const closes = (withoutStrings.match(/\}/g) || []).length;
   return opens - closes;
