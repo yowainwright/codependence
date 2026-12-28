@@ -86,6 +86,38 @@ jobs:
           fail_ci_if_error: true
       - run: nub run test:e2e:binary
 
+  native-ruby:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          install: "false"
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7
+        with:
+          ruby-version: "3.3.10"
+
+      - name: Run native Ruby tests with coverage
+        run: nub scripts/run/index.ts --coverage --test-coverage-lines=0 tests/unit/providers/ruby/index.test.ts
+        env:
+          CI: true
+      - name: Upload Ruby coverage to Codecov
+        if: github.actor != 'dependabot[bot]'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/lcov.info
+          flags: unittests
+          name: codecov-native-ruby
+          fail_ci_if_error: true
+
   node-compat:
     runs-on: ubuntu-latest
     needs: build

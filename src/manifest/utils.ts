@@ -2,7 +2,12 @@ import { JAVA_PATTERNS } from "../providers/java/constants";
 import type { DependencyManifest, VersionStrategy } from "../providers/types";
 import type { DepToUpdateItem, Level, VersionDiff, VersionResolution } from "../types";
 import { logger } from "../observability";
-import { rubyExpectedVersion, rubyVersionTypes, rubyWithinLevel } from "../providers/ruby/utils";
+import {
+  rubyCompareVersions,
+  rubyExpectedVersion,
+  rubyVersionTypes,
+  rubyWithinLevel,
+} from "../providers/ruby/utils";
 import { SYMBOLS } from "../dx/report/constants";
 import { formatVersionTable, formatVersionTableTitle } from "../dx/output";
 import {
@@ -119,7 +124,9 @@ export const compareVersions = (
   currentVersion: string,
   latestVersion: string,
   strategy: VersionStrategy,
+  level: Level,
 ) => {
+  if (strategy === "ruby") return rubyCompareVersions(currentVersion, latestVersion, level);
   const current = constructVersionTypes(currentVersion, strategy);
   const target = constructVersionTypes(latestVersion, strategy);
   const exclusion = strategy === "semver" && latestVersion.startsWith(VERSION_EXCLUSION_PREFIX);
@@ -127,10 +134,11 @@ export const compareVersions = (
   const { bumpCharacter, bumpVersion: actual, exactVersion: from } = current;
   const { exactVersion: exact } = target;
   const expected = constructExpectedVersion(bumpCharacter, latestVersion, strategy, explicit);
-  let changed = from !== exact;
-  if (explicit) changed = actual !== latestVersion;
-  if (strategy === "ruby") changed = expected !== actual;
-  return { actual, from, exact, expected, changed };
+  const rangeChanged = actual !== latestVersion;
+  const versionChanged = from !== exact;
+  const changed = explicit ? rangeChanged : versionChanged;
+  const allowed = isWithinLevel(from, exact, level, strategy);
+  return { actual, from, exact, expected, changed, allowed };
 };
 
 export const constructVersionTypes = (
@@ -345,11 +353,10 @@ const compareDependency = (
   const excluded = permissive && pinned.has(name);
   const skip = !diffs && excluded;
   if (skip) return undefined;
-  const result = compareVersions(current, latest, versionStrategy);
-  const { actual, from, exact, expected } = result;
-  const allowed = isWithinLevel(from, exact, level, versionStrategy);
+  const result = compareVersions(current, latest, versionStrategy, level);
+  const { actual, exact, expected, allowed } = result;
   const pair = { name, current: preview, latest };
-  recordDiff(context, pair, { current, result, allowed });
+  recordDiff(context, pair, { current, result });
   const update = latest && result.changed && allowed && !excluded;
   return update ? { name, actual, exact, expected } : undefined;
 };
@@ -357,7 +364,7 @@ const compareDependency = (
 const recordDiff = (
   context: DependencyUpdateContext,
   { name, current, latest }: { name: string; current: string; latest: string },
-  comparison: { current: string; result: ReturnType<typeof compareVersions>; allowed: boolean },
+  comparison: { current: string; result: ReturnType<typeof compareVersions> },
 ): void => {
   const { pinned, permissive, diffs, level, versionStrategy, targets } = context;
   if (!diffs) return;
@@ -365,11 +372,10 @@ const recordDiff = (
   const isPinned = pinned.has(name);
   const selected = permissive !== isPinned;
   const same = current === comparison.current;
-  const result = same ? comparison.result : compareVersions(current, latest, versionStrategy);
-  const allowed = same
-    ? comparison.allowed
-    : isWithinLevel(result.from, result.exact, level, versionStrategy);
-  const willUpdate = selected && result.changed && allowed;
+  const result = same
+    ? comparison.result
+    : compareVersions(current, latest, versionStrategy, level);
+  const willUpdate = selected && result.changed && result.allowed;
   const { expected: installed } = result;
   diffs[diffs.length] = { package: name, current, latest, installed, isPinned, willUpdate };
 };

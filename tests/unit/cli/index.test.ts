@@ -2855,6 +2855,7 @@ describe("GitHub Actions initializer", () => {
     const rootDir = fs.mkdtempSync(join(tmpdir(), "codependence-actions-unit-"));
 
     try {
+      loadConfigMock.mock.mockImplementationOnce(() => null);
       assertThrows(() => initGitHubActions({ rootDir }), "configuration not found");
       fs.writeFileSync(join(rootDir, ".codependencerc"), JSON.stringify({}));
       assertThrows(() => initGitHubActions({ rootDir }), "must define manager targets");

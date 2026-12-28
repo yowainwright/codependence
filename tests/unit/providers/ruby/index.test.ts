@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { RubyProvider } from "../../../../src/providers/ruby";
-import { parseManifest } from "../../../../src/providers/ruby/utils";
+import { parseManifest, rubyLockfilePath } from "../../../../src/providers/ruby/utils";
 import { checkFiles } from "../../../../src/manifest";
 import { expandTargets } from "../../../../src/config";
 import { detectLanguage } from "../../../../src/providers";
@@ -26,6 +26,7 @@ import {
 const root = join(import.meta.dirname, ".tmp-ruby");
 const source = 'source "https://rubygems.org"\n';
 const repository = join(root, "repository");
+let fixtureLock: Buffer | undefined;
 const gemRepositoryScript = `require "rubygems"; require "zlib"; require "fileutils"; require "json"
 Dir.chdir(ARGV[0]) do
   FileUtils.mkdir_p("quick/Marshal.4.8")
@@ -59,7 +60,13 @@ const localProject = (name: string, filename = "Gemfile"): string => {
     path,
     `source ${JSON.stringify(`file://${repository}`)}\ngem "cdp-ruby-fixture", "1.0.0"\n`,
   );
+  const lockfile = rubyLockfilePath(path);
+  if (fixtureLock) {
+    writeFileSync(lockfile, fixtureLock);
+    return path;
+  }
   execFileSync("bundle", ["lock", "--gemfile", path], { stdio: "pipe" });
+  fixtureLock = readFileSync(lockfile);
   return path;
 };
 
@@ -191,6 +198,21 @@ test("Ruby writer preserves groups, comments, CRLF and unrelated code", () => {
   provider.writeManifest(path, manifest);
   const expected = content.replace("~> 3.0.0", "~> 3.1.0").replaceAll("\n", "\r\n");
   assert.strictEqual(readFileSync(path, "utf8"), expected);
+});
+
+test("Ruby evaluates the Gemfile once when rewriting a dependency", () => {
+  const project = join(root, "single-evaluation");
+  mkdirSync(project, { recursive: true });
+  const path = join(project, "Gemfile");
+  const log = join(project, "evaluations");
+  const content = `${source}File.open("evaluations", "a") { |file| file.puts("evaluated") }\ngem "rack", "1.0.0"\n`;
+  writeFileSync(path, content);
+
+  const provider = new RubyProvider(path, { regenerateLockfile: false });
+  provider.writeManifest(path, { filePath: path, dependencies: { rack: "1.0.1" } });
+
+  assert.strictEqual(readFileSync(log, "utf8"), "evaluated\n");
+  assert.strictEqual(readFileSync(path, "utf8"), content.replace("1.0.0", "1.0.1"));
 });
 
 test("native Bundler evaluates computed names and included Gemfiles", () => {

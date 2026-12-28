@@ -1,12 +1,12 @@
+import { readFileSync } from "fs";
 import type { DependencyManifest } from "../types";
 import {
-  emptyInfraManifest,
   hasTemplate,
+  infraManifest,
   targetVersionFor,
   updateScalarRange,
   type ScalarRange,
 } from "../infra/utils";
-import { appendDependencyVersion } from "../utils";
 import { TERRAFORM_PATTERNS } from "./constants";
 
 interface Assignment extends ScalarRange {
@@ -26,25 +26,14 @@ interface TemplateTokens {
   heredoc: RegExp;
 }
 
-interface TerraformManifest extends DependencyManifest {
-  versionConstraints?: { name: string; version: string }[];
-}
-
 export const capabilities = {
   supportsLatestResolution: false,
   supportsPreciseMode: false,
   versionStrategy: "semver",
 } as const;
 
-export const parseManifest = (filePath: string, content: string): TerraformManifest => {
-  const manifest = emptyInfraManifest(filePath);
-  const versionConstraints: TerraformManifest["versionConstraints"] = [];
-  for (const { name, version, url } of terraformDependencies(content)) {
-    appendDependencyVersion(manifest, name, version);
-    if (!url) versionConstraints[versionConstraints.length] = { name, version };
-  }
-  return { ...manifest, versionConstraints };
-};
+export const parseManifest = (filePath: string, content: string): DependencyManifest =>
+  infraManifest(filePath, terraformDependencies(content));
 
 const changesCompoundConstraint = (version: string, target: string): boolean => {
   const compound = version.includes(",") || target.includes(",");
@@ -52,11 +41,28 @@ const changesCompoundConstraint = (version: string, target: string): boolean => 
   return changed;
 };
 
+const hasCompoundConstraintChange = (
+  recorded: Record<string, readonly string[]>,
+  name: string,
+  target: string,
+): boolean => {
+  if (!Object.hasOwn(recorded, name)) return false;
+  const changed = recorded[name].some((version) => changesCompoundConstraint(version, target));
+  return changed;
+};
+
 export const assertTerraformConstraints = (
-  { versionConstraints, filePath }: TerraformManifest,
+  { dependencyVersions, filePath }: DependencyManifest,
   targets: Record<string, string>,
 ): void => {
-  for (const { name, version } of versionConstraints ?? []) {
+  const recorded = dependencyVersions ?? {};
+  const needsCheck = Object.entries(targets).some(([name, target]) =>
+    hasCompoundConstraintChange(recorded, name, target),
+  );
+  if (!needsCheck) return;
+  const content = readFileSync(filePath, "utf8");
+  for (const { name, version, url } of terraformDependencies(content)) {
+    if (url) continue;
     if (!Object.hasOwn(targets, name)) continue;
     if (!changesCompoundConstraint(version, targets[name])) continue;
     throw new Error(`Cannot update compound Terraform constraint for "${name}" in ${filePath}.`);
