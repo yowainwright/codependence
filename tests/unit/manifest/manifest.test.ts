@@ -2077,6 +2077,10 @@ const terraformComments = [
     "a comment marker in a heredoc",
     'name = <<EOT\n/* example\nEOT\n  version = "5.0.0"\n  /* actual comment */',
   ],
+  [
+    "nested heredocs with the same delimiter",
+    'name = <<EOT\n${<<EOT\ninner value\nEOT\n}\nEOT\n  version = "5.0.0"',
+  ],
 ];
 
 terraformComments.forEach(([scenario, assignment]) => {
@@ -2171,6 +2175,23 @@ test("Terraform rejects compound constraints before updating any file", async ()
   await assert.rejects(checkFiles(policy), conflict);
   assert.equal(readFileSync(first, "utf8"), currentVpc);
   assert.equal(readFileSync(main, "utf8"), content);
+});
+
+test("Terraform updates Git module refs containing commas", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "main.tf");
+  const content = 'module "app" {\n  source = "git::https://github.com/acme/app.git?ref=TAG"\n}\n';
+  const files = ["main.tf"];
+  const options = { rootDir, files, language: "terraform", silent: true } as const;
+  writeFileSync(path, content.replace("TAG", "release-stable"));
+  for (const tag of ["release,stable", "release-stable"]) {
+    const codependencies = [{ "github.com/acme/app": tag }];
+    const policy = { ...options, codependencies, format: "json" } as const;
+    const preview = await checkFiles({ ...policy, dryRun: true });
+    assert.equal(preview?.[0]?.willUpdate, true);
+    await checkFiles({ ...policy, update: true });
+    assert.equal(readFileSync(path, "utf8"), content.replace("TAG", encodeURIComponent(tag)));
+  }
 });
 
 const terraformModules =

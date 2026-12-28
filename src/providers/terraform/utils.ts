@@ -1,11 +1,12 @@
 import type { DependencyManifest } from "../types";
 import {
+  emptyInfraManifest,
   hasTemplate,
-  infraManifest,
   targetVersionFor,
   updateScalarRange,
   type ScalarRange,
 } from "../infra/utils";
+import { appendDependencyVersion } from "../utils";
 import { TERRAFORM_PATTERNS } from "./constants";
 
 interface Assignment extends ScalarRange {
@@ -19,30 +20,47 @@ interface TerraformBlock {
   version?: Assignment;
 }
 
+interface TemplateTokens {
+  code: RegExp;
+  quoted: RegExp;
+  heredoc: RegExp;
+}
+
+interface TerraformManifest extends DependencyManifest {
+  versionConstraints?: { name: string; version: string }[];
+}
+
 export const capabilities = {
   supportsLatestResolution: false,
   supportsPreciseMode: false,
   versionStrategy: "semver",
 } as const;
 
-export const parseManifest = (filePath: string, content: string): DependencyManifest =>
-  infraManifest(filePath, terraformDependencies(content));
+export const parseManifest = (filePath: string, content: string): TerraformManifest => {
+  const manifest = emptyInfraManifest(filePath);
+  const versionConstraints: TerraformManifest["versionConstraints"] = [];
+  for (const { name, version, url } of terraformDependencies(content)) {
+    appendDependencyVersion(manifest, name, version);
+    if (!url) versionConstraints[versionConstraints.length] = { name, version };
+  }
+  return { ...manifest, versionConstraints };
+};
+
+const changesCompoundConstraint = (version: string, target: string): boolean => {
+  const compound = version.includes(",") || target.includes(",");
+  const changed = version !== target && compound;
+  return changed;
+};
 
 export const assertTerraformConstraints = (
-  { dependencyVersions, filePath }: DependencyManifest,
+  { versionConstraints, filePath }: TerraformManifest,
   targets: Record<string, string>,
 ): void => {
-  const check = ([name, versions]: [string, readonly string[]]) => {
-    if (!Object.hasOwn(targets, name)) return;
-    const target = targets[name];
-    const compoundTarget = target.includes(",");
-    const unsafe = versions.some(
-      (current) => current !== target && (compoundTarget || current.includes(",")),
-    );
-    if (!unsafe) return;
+  for (const { name, version } of versionConstraints ?? []) {
+    if (!Object.hasOwn(targets, name)) continue;
+    if (!changesCompoundConstraint(version, targets[name])) continue;
     throw new Error(`Cannot update compound Terraform constraint for "${name}" in ${filePath}.`);
-  };
-  Object.entries(dependencyVersions ?? {}).forEach(check);
+  }
 };
 
 export const updateManifest = (content: string, manifest: DependencyManifest): string => {
@@ -65,25 +83,51 @@ export const isSafeTerraformName = (value: string | undefined): value is string 
   return TERRAFORM_PATTERNS.PACKAGE_NAME.test(value);
 };
 
-const quotedEnd = (content: string, code: RegExp, quoted: RegExp) => {
-  const ends = ['"'];
-  let offset = code.lastIndex;
-  let template = false;
-  while (ends.length) {
-    const end = ends.at(-1);
-    quoted.lastIndex = offset;
+const nextTemplateToken = (
+  content: string,
+  end: string,
+  tokens: TemplateTokens,
+  offset: number,
+) => {
+  const { code, quoted, heredoc } = tokens;
+  if (end === "}") {
     code.lastIndex = offset;
-    const match = end === '"' ? quoted.exec(content) : code.exec(content);
+    return code.exec(content);
+  }
+  if (end === '"') {
+    quoted.lastIndex = offset;
+    return quoted.exec(content);
+  }
+  heredoc.lastIndex = offset;
+  return heredoc.exec(content);
+};
+
+const templateBoundary = (match: RegExpExecArray, end: string): string | null => {
+  const [token, opening, , marker] = match;
+  if (marker) return marker;
+  if (opening) return "}";
+  const opensQuote = end === "}" && token === '"';
+  if (opensQuote) return token;
+  const endsQuote = end === '"' && token === "\n";
+  const closing = endsQuote || token.trim() === end;
+  if (closing) return "";
+  return null;
+};
+
+const templateEnd = (content: string, tokens: TemplateTokens, marker: string) => {
+  const ends = [marker || '"'];
+  let offset = tokens.code.lastIndex;
+  let template = Boolean(marker);
+  while (ends.length) {
+    const end = ends[ends.length - 1];
+    const match = nextTemplateToken(content, end, tokens, offset);
     if (!match) return { offset: content.length, template: true };
-    const [token, opening] = match;
-    offset = match.index + token.length;
-    const closing = token === end || token === "\n";
-    if (closing) ends.length--;
-    else if (token === '"') ends[ends.length] = token;
-    else if (opening) {
-      ends[ends.length] = "}";
-      template = true;
-    }
+    offset = match.index + match[0].length;
+    const boundary = templateBoundary(match, end);
+    if (boundary === null) continue;
+    if (boundary) ends[ends.length] = boundary;
+    else ends.length--;
+    template ||= Boolean(boundary);
   }
   return { offset, template };
 };
@@ -91,13 +135,17 @@ const quotedEnd = (content: string, code: RegExp, quoted: RegExp) => {
 const maskCommentsAndTemplates = (content: string): string => {
   const code = new RegExp(TERRAFORM_PATTERNS.CODE_TOKEN);
   const quoted = new RegExp(TERRAFORM_PATTERNS.STRING_TOKEN);
+  const heredoc = new RegExp(TERRAFORM_PATTERNS.HEREDOC_TOKEN);
+  const tokens = { code, quoted, heredoc };
   let result = "";
   let start = 0;
   for (let match = code.exec(content); match; match = code.exec(content)) {
-    const [token, , comment, heredoc] = match;
-    let mask = Boolean(comment || heredoc);
-    if (token === '"') {
-      const { offset, template } = quotedEnd(content, code, quoted);
+    const [token, , comment, heredocStart] = match;
+    const marker = heredocStart || "";
+    let mask = Boolean(comment);
+    const startsTemplate = token === '"' || Boolean(marker);
+    if (startsTemplate) {
+      const { offset, template } = templateEnd(content, tokens, marker);
       code.lastIndex = offset;
       mask = template;
     }
