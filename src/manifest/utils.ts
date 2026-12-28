@@ -360,14 +360,11 @@ const recordDiff = (
   if (targets[name] === undefined) return;
   const isPinned = pinned.has(name);
   const selected = permissive !== isPinned;
-  const result =
-    current === comparison.current
-      ? comparison.result
-      : compareVersions(current, latest, versionStrategy);
-  const same = current === comparison.result.from && latest === comparison.result.exact;
+  const same = current === comparison.current;
+  const result = same ? comparison.result : compareVersions(current, latest, versionStrategy);
   const allowed = same
     ? comparison.allowed
-    : isWithinLevel(current, latest, level, versionStrategy);
+    : isWithinLevel(result.from, result.exact, level, versionStrategy);
   const willUpdate = selected && result.changed && allowed;
   const { expected: installed } = result;
   diffs[diffs.length] = { package: name, current, latest, installed, isPinned, willUpdate };
