@@ -49,4 +49,6 @@ test("isWithinLevel => patch rejects different major", () => {
 test("isWithinLevel => handles prefixed versions", () => {
   assert.strictEqual(isWithinLevel("^1.0.0", "1.5.0", "minor"), true);
   assert.strictEqual(isWithinLevel("~1.0.0", "2.0.0", "minor"), false);
+  assert.strictEqual(isWithinLevel("~> 5.8.0", "!= 5.8.1", "patch"), true);
+  assert.strictEqual(isWithinLevel("!=5.8.0", "!=6.8.1", "minor"), false);
 });

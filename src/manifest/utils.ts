@@ -11,6 +11,7 @@ import {
   SCOPED_PACKAGE_PATTERN,
   STRICT_INEQUALITY_VERSION_PREFIXES,
   VERSION_COMPARISON_PREFIXES,
+  VERSION_EXCLUSION_PREFIX,
   VERSION_PREFIXES,
 } from "./constants";
 import type {
@@ -121,7 +122,8 @@ export const compareVersions = (
 ) => {
   const current = constructVersionTypes(currentVersion, strategy);
   const target = constructVersionTypes(latestVersion, strategy);
-  const explicit = target.bumpVersion !== target.exactVersion;
+  const exclusion = strategy === "semver" && latestVersion.startsWith(VERSION_EXCLUSION_PREFIX);
+  const explicit = exclusion || target.bumpVersion !== target.exactVersion;
   const { bumpCharacter, bumpVersion: actual, exactVersion: from } = current;
   const { exactVersion: exact } = target;
   const expected = constructExpectedVersion(bumpCharacter, latestVersion, strategy, explicit);
@@ -271,6 +273,8 @@ export const validatePackageName = (name: unknown): ValidationResult => {
 };
 
 const stripVersionPrefix = (version: string): string => {
+  if (version.startsWith(VERSION_EXCLUSION_PREFIX))
+    return version.slice(VERSION_EXCLUSION_PREFIX.length).trimStart();
   const comparisonPrefix = VERSION_COMPARISON_PREFIXES.find((prefix) => version.startsWith(prefix));
   if (comparisonPrefix) return version.slice(comparisonPrefix.length);
 
@@ -360,14 +364,11 @@ const recordDiff = (
   if (targets[name] === undefined) return;
   const isPinned = pinned.has(name);
   const selected = permissive !== isPinned;
-  const result =
-    current === comparison.current
-      ? comparison.result
-      : compareVersions(current, latest, versionStrategy);
-  const same = current === comparison.result.from && latest === comparison.result.exact;
+  const same = current === comparison.current;
+  const result = same ? comparison.result : compareVersions(current, latest, versionStrategy);
   const allowed = same
     ? comparison.allowed
-    : isWithinLevel(current, latest, level, versionStrategy);
+    : isWithinLevel(result.from, result.exact, level, versionStrategy);
   const willUpdate = selected && result.changed && allowed;
   const { expected: installed } = result;
   diffs[diffs.length] = { package: name, current, latest, installed, isPinned, willUpdate };

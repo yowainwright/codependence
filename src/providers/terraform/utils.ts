@@ -28,6 +28,23 @@ export const capabilities = {
 export const parseManifest = (filePath: string, content: string): DependencyManifest =>
   infraManifest(filePath, terraformDependencies(content.split("\n")));
 
+export const assertTerraformConstraints = (
+  { dependencyVersions, filePath }: DependencyManifest,
+  targets: Record<string, string>,
+): void => {
+  const check = ([name, versions]: [string, readonly string[]]) => {
+    if (!Object.hasOwn(targets, name)) return;
+    const target = targets[name];
+    const compoundTarget = target.includes(",");
+    const unsafe = versions.some(
+      (current) => current !== target && (compoundTarget || current.includes(",")),
+    );
+    if (!unsafe) return;
+    throw new Error(`Cannot update compound Terraform constraint for "${name}" in ${filePath}.`);
+  };
+  Object.entries(dependencyVersions ?? {}).forEach(check);
+};
+
 export const updateManifest = (content: string, manifest: DependencyManifest): string => {
   const lines = content.split("\n");
   const { dependencies, resolvedDependencyVersions } = manifest;
@@ -61,7 +78,7 @@ function* terraformDependencies(lines: string[]) {
   };
 
   for (const [index, line] of lines.entries()) {
-    if (block) readAssignment(block, line, index);
+    if (block) readAssignment(block, line, index, depth);
     else block = openBlock(line);
     depth += braceDelta(line);
     const exited = providersDepth !== undefined && depth <= providersDepth;
@@ -118,7 +135,14 @@ const braceDelta = (line: string): number => {
   return opens - closes;
 };
 
-const readAssignment = (block: TerraformBlock, line: string, index: number): void => {
+const readAssignment = (
+  block: TerraformBlock,
+  line: string,
+  index: number,
+  depth: number,
+): void => {
+  const direct = depth === block.depth + 1;
+  if (!direct) return;
   const match = TERRAFORM_PATTERNS.STRING_ASSIGNMENT.exec(line);
   if (!match) return;
   const key = match[1].split("=")[0].trim();

@@ -19,6 +19,7 @@ export const JAVA_PATTERNS = {
   TOML_SECTION: /^\s*\[([\w."'\s-]+)\]\s*(?:#.*)?$/,
   TOML_PLUGIN_PATH: /^plugins(?:\.|$)/,
   TOML_LIBRARY_VERSION_PATH: /^libraries\..+\.version(?:\.ref)?$/,
+  TOML_ALIAS_SEPARATOR: /[_.-]/g,
   TOML_KEY_QUOTES_AND_WHITESPACE: /["'\s]/g,
   TOML_COMMENT: /"[^"]*"|'[^']*'|(#.*$)/g,
   TOML_STRING: /^(["'])([^"'\n]*)\1/,

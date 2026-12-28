@@ -2043,22 +2043,90 @@ const legacyVpc = `module "legacy" {
 }
 `;
 
-test("Terraform applies patch limits to each module version in either order", async () => {
+["5.0.0", "~> 5.0.0", "~>5.0.0"].forEach((version) => {
+  test(`Terraform applies patch limits to ${version} in either order`, async () => {
+    const rootDir = createTestDirectory();
+    const path = join(rootDir, "main.tf");
+    const codependencies = [{ "terraform-aws-modules/vpc/aws": "5.0.1" }];
+    const options = { rootDir, files: ["main.tf"], codependencies, silent: true };
+    const policy = { ...options, language: "terraform", level: "patch", format: "json" } as const;
+    const module = currentVpc.replace("5.0.0", version);
+    for (const content of [module + legacyVpc, legacyVpc + module]) {
+      writeFileSync(path, content);
+      const preview = await checkFiles({ ...policy, dryRun: true });
+      assert.ok(preview);
+      const updates = preview.map(({ current, willUpdate }) => [current, willUpdate]);
+      assert.deepEqual(Object.fromEntries(updates), { [version]: true, "4.0.0": false });
+      assert.equal(readFileSync(path, "utf8"), content);
+      await checkFiles({ ...policy, update: true });
+      assert.equal(readFileSync(path, "utf8"), content.replace("5.0.0", "5.0.1"));
+    }
+  });
+});
+
+test("Terraform updates the module version and preserves nested tags.version", async () => {
   const rootDir = createTestDirectory();
   const path = join(rootDir, "main.tf");
-  const codependencies = [{ "terraform-aws-modules/vpc/aws": "5.0.1" }];
-  const options = { rootDir, files: ["main.tf"], codependencies, silent: true };
-  const policy = { ...options, language: "terraform", level: "patch", format: "json" } as const;
-  for (const content of [currentVpc + legacyVpc, legacyVpc + currentVpc]) {
-    writeFileSync(path, content);
-    const preview = await checkFiles({ ...policy, dryRun: true });
-    assert.ok(preview);
-    const updates = preview.map(({ current, willUpdate }) => [current, willUpdate]);
-    assert.deepEqual(Object.fromEntries(updates), { "5.0.0": true, "4.0.0": false });
-    assert.equal(readFileSync(path, "utf8"), content);
-    await checkFiles({ ...policy, update: true });
-    assert.equal(readFileSync(path, "utf8"), content.replace("5.0.0", "5.0.1"));
+  const taggedVpc = `module "current" {
+  source = "terraform-aws-modules/vpc/aws"
+  version = "5.8.0"
+  tags = {
+    version = "5.8.0"
   }
+}
+`;
+  const content = legacyVpc + taggedVpc;
+  writeFileSync(path, content);
+  const codependencies = [{ "terraform-aws-modules/vpc/aws": "5.8.1" }];
+  const options = { rootDir, files: ["main.tf"], codependencies, silent: true };
+  await checkFiles({ ...options, language: "terraform", level: "patch", update: true });
+  assert.equal(readFileSync(path, "utf8"), content.replace("5.8.0", "5.8.1"));
+});
+
+test("Terraform replaces the current operator with an explicit exclusion", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "main.tf");
+  const content = legacyVpc + currentVpc.replace("5.0.0", "~> 5.8.0");
+  writeFileSync(path, content);
+  const target = "!= 5.8.1";
+  const codependencies = [{ "terraform-aws-modules/vpc/aws": target }];
+  const options = { rootDir, files: ["main.tf"], codependencies, silent: true, update: true };
+  const updates = await checkFiles({ ...options, language: "terraform", format: "json" });
+  const expected = content.replace("4.0.0", target).replace("~> 5.8.0", target);
+  assert.equal(readFileSync(path, "utf8"), expected);
+  assert.ok(updates);
+  const versions = updates.map(({ installed }) => installed);
+  assert.deepEqual(versions, [target, target]);
+});
+
+test("Terraform leaves an unversioned module untouched when its source is pinned", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "main.tf");
+  const content = 'module "vpc" {\n  source = "terraform-aws-modules/vpc/aws"\n}\n';
+  writeFileSync(path, content);
+  const codependencies = [{ "terraform-aws-modules/vpc/aws": "5.0.1" }];
+  const options = { rootDir, files: ["main.tf"], codependencies, silent: true, update: true };
+  const updates = await checkFiles({ ...options, language: "terraform", format: "json" });
+  assert.deepEqual(updates, []);
+  assert.equal(readFileSync(path, "utf8"), content);
+});
+
+test("Terraform rejects compound constraints before updating any file", async () => {
+  const rootDir = createTestDirectory();
+  const files = ["first.tf", "main.tf"];
+  const first = join(rootDir, files[0]);
+  const main = join(rootDir, files[1]);
+  const content = currentVpc.replace("5.0.0", ">= 5.10, < 6.0") + legacyVpc;
+  writeFileSync(first, currentVpc);
+  writeFileSync(main, content);
+  const codependencies = [{ "terraform-aws-modules/vpc/aws": "5.0.1" }];
+  const options = { rootDir, files, codependencies, silent: true, update: true };
+  const policy = { ...options, language: "terraform", level: "patch", format: "json" } as const;
+  const conflict = /compound Terraform constraint.*vpc\/aws.*main\.tf/i;
+  await assert.rejects(checkFiles({ ...policy, dryRun: true }), conflict);
+  await assert.rejects(checkFiles(policy), conflict);
+  assert.equal(readFileSync(first, "utf8"), currentVpc);
+  assert.equal(readFileSync(main, "utf8"), content);
 });
 
 const terraformModules =

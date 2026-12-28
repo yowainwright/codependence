@@ -46,6 +46,7 @@ import { exec } from "../utils/process";
 import { readJavaTarget } from "../providers/java";
 import { assertUnambiguousPins } from "../providers/infra";
 import { rubyLockfilePath } from "../providers/ruby/utils";
+import { assertTerraformConstraints } from "../providers/terraform/utils";
 import { getPathInfo, glob } from "../utils/fs";
 import { logger } from "../observability";
 import { Prompt } from "../dx";
@@ -1224,6 +1225,8 @@ const compareFiles = (context: FileCheckContext, versions: FileCheckVersions, re
   const raw: VersionDiff[] = [];
   const diffs = report ? raw : undefined;
   const files = context.manifests.map((loaded) => {
+    if (loaded.language === LANGUAGES.TERRAFORM)
+      assertTerraformConstraints(loaded.manifest, versions.versionMap);
     const manifest = resolved.size
       ? resolveManifest(loaded.manifest, resolvedDependencyVersions)
       : loaded.manifest;
