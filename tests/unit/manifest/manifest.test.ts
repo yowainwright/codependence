@@ -2064,6 +2064,46 @@ const legacyVpc = `module "legacy" {
   });
 });
 
+const terraformComments = [
+  ["braces in # comments", '# Example {\n  version = "5.0.0"\n  # }'],
+  ["braces in // comments", '// Example {\n  version = "5.0.0"\n  // }'],
+  ["braces in /* */ comments", '/* Example\n  { */ version = "5.0.0" /* } */'],
+  [
+    "a quoted comment marker inside an interpolation",
+    'name = "${replace(var.name, "/*", "")}"\n  version = "5.0.0" /* pin */',
+  ],
+  ["a literal quote in a heredoc", 'name = <<EOT\nSize 18"\nEOT\n  version = "5.0.0" /* pin */'],
+];
+
+terraformComments.forEach(([scenario, assignment]) => {
+  test(`Terraform updates the module version alongside ${scenario}`, async () => {
+    const rootDir = createTestDirectory();
+    const path = join(rootDir, "main.tf");
+    const content = currentVpc.replace('version = "5.0.0"', assignment);
+    writeFileSync(path, content);
+    const codependencies = [{ "terraform-aws-modules/vpc/aws": "5.0.1" }];
+    const options = { rootDir, files: ["main.tf"], codependencies, silent: true };
+    const policy = { ...options, language: "terraform", format: "json" } as const;
+    const preview = await checkFiles({ ...policy, dryRun: true });
+    assert.equal(preview?.[0]?.willUpdate, true);
+    await checkFiles({ ...policy, update: true });
+    assert.equal(readFileSync(path, "utf8"), content.replace("5.0.0", "5.0.1"));
+  });
+});
+
+test("Terraform leaves a version inside an unfinished template untouched", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "main.tf");
+  const unfinished = 'name = "${jsonencode({\n    version = "5.0.0"';
+  const content = currentVpc.replace('version = "5.0.0"', unfinished);
+  writeFileSync(path, content);
+  const codependencies = [{ "terraform-aws-modules/vpc/aws": "5.0.1" }];
+  const options = { rootDir, files: ["main.tf"], codependencies, silent: true, update: true };
+  const updates = await checkFiles({ ...options, language: "terraform", format: "json" });
+  assert.deepEqual(updates, []);
+  assert.equal(readFileSync(path, "utf8"), content);
+});
+
 test("Terraform updates the module version and preserves nested tags.version", async () => {
   const rootDir = createTestDirectory();
   const path = join(rootDir, "main.tf");
