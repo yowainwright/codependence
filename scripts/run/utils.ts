@@ -1,9 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import {
+  DEFAULT_TEST_FILES,
+  NATIVE_RUBY_TEST_FILE,
+  SKIP_NATIVE_RUBY_FLAG,
   TEST_COVERAGE_ARGS,
   TEST_COVERAGE_DIR,
   TEST_COVERAGE_EXCLUDES,
@@ -32,10 +36,40 @@ export const registerTypeScriptResolver = (): void => {
   });
 };
 
-const parseTestRunnerOptions = (args: string[]): TestRunnerOptions => ({
-  coverageEnabled: args.includes(TEST_COVERAGE_FLAG),
-  testArgs: args.filter((arg) => arg !== TEST_COVERAGE_FLAG),
-});
+const runnerFlags = new Set([TEST_COVERAGE_FLAG, SKIP_NATIVE_RUBY_FLAG]);
+const nodeOptionsWithValues = [
+  "experimental-test-isolation",
+  "experimental-test-tag-filter",
+  "import",
+  "test-concurrency",
+  "test-coverage-branches",
+  "test-coverage-exclude",
+  "test-coverage-functions",
+  "test-coverage-include",
+  "test-coverage-lines",
+  "test-global-setup",
+  "test-isolation",
+  "test-name-pattern",
+  "test-random-seed",
+  "test-reporter",
+  "test-reporter-destination",
+  "test-rerun-failures",
+  "test-shard",
+  "test-skip-pattern",
+  "test-timeout",
+];
+const valueOption = { type: "string" } as const;
+const nodeTestOptions = Object.fromEntries(
+  nodeOptionsWithValues.map((name) => [name, valueOption]),
+);
+
+const parseTestRunnerOptions = (args: string[]): TestRunnerOptions => {
+  const requested = new Set(args);
+  const coverageEnabled = requested.has(TEST_COVERAGE_FLAG);
+  const skipNativeRuby = requested.has(SKIP_NATIVE_RUBY_FLAG);
+  const testArgs = args.filter((arg) => !runnerFlags.has(arg));
+  return { coverageEnabled, skipNativeRuby, testArgs };
+};
 
 const prepareCoverage = (coverageEnabled: boolean): void => {
   if (!coverageEnabled) return;
@@ -59,12 +93,22 @@ const createCoverageArgs = (loaderUrl: string): string[] => {
   return TEST_COVERAGE_ARGS.concat(includes, excludes);
 };
 
+const defaultTestFiles = (skipNativeRuby: boolean): string[] => {
+  if (!skipNativeRuby) return [DEFAULT_TEST_FILES];
+  return globSync(DEFAULT_TEST_FILES, { exclude: [NATIVE_RUBY_TEST_FILE] });
+};
+
 const createNodeArgs = (options: TestRunnerOptions, loaderUrl: string): string[] => {
   const baseArgs = ["--import", loaderUrl];
   const coverageArgs = options.coverageEnabled ? createCoverageArgs(loaderUrl) : [];
-  const files = options.testArgs.length ? options.testArgs : ["tests/**/*.test.ts"];
-  const testArgs = ["--test"].concat(files);
-  return baseArgs.concat(coverageArgs, testArgs);
+  const { positionals } = parseArgs({
+    args: options.testArgs,
+    options: nodeTestOptions,
+    strict: false,
+    allowPositionals: true,
+  });
+  const defaultFiles = positionals.length ? [] : defaultTestFiles(options.skipNativeRuby);
+  return baseArgs.concat(coverageArgs, "--test", options.testArgs, defaultFiles);
 };
 
 const createTestEnvironment = (): NodeJS.ProcessEnv => {

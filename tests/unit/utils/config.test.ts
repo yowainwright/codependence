@@ -1,9 +1,9 @@
-import { test, describe, beforeEach } from "node:test";
+import { test, describe, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import { assertThrows } from "../../helpers/assertions";
 import { loadConfig, validateConfig } from "../../../src/config";
 import { writeFileSync, mkdirSync, rmSync } from "fs";
-import { join } from "path";
+import { join, parse } from "path";
 import { tmpdir } from "os";
 
 // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
@@ -17,6 +17,7 @@ describe("Config Loading", () => {
     rmSync(tmpDir, { recursive: true, force: true });
     mkdirSync(tmpDir, { recursive: true });
   });
+  after(() => rmSync(tmpDir, { recursive: true, force: true }));
 
   // eslint-disable-next-line max-lines-per-function -- Suite registration is declarative; test callbacks remain checked.
   describe("loadConfig", () => {
@@ -414,17 +415,22 @@ describe("Config Loading", () => {
       assert.strictEqual(result?.filepath, join(tmpDir, "package.json"));
     });
 
-    test("should return null if package.json has no codependence field", () => {
+    test("should skip a package without a codependence field and find the parent config", () => {
       const pkg = { name: "test" };
-      writeFileSync(join(tmpDir, "package.json"), JSON.stringify(pkg));
+      const child = join(tmpDir, "child");
+      mkdirSync(child);
+      writeFileSync(join(child, "package.json"), JSON.stringify(pkg));
+      const parentConfig = join(tmpDir, ".codependencerc");
+      writeFileSync(parentConfig, "{}");
 
-      const result = loadConfig(undefined, tmpDir);
+      const result = loadConfig(undefined, child);
 
-      assert.strictEqual(result, null);
+      assert.strictEqual(result?.filepath, parentConfig);
     });
 
-    test("should return null if no config files found", () => {
-      const result = loadConfig(undefined, tmpDir);
+    test("should return null at the filesystem root", () => {
+      const { root } = parse(tmpDir);
+      const result = loadConfig(undefined, root);
 
       assert.strictEqual(result, null);
     });

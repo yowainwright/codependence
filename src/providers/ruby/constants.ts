@@ -61,6 +61,25 @@ def upgraded_requirement(current, target)
   updated.empty? ? version.to_s : updated.join(", ")
 end
 
+def within_level(current, target, level)
+  return true if level == "major"
+  count = level == "patch" ? 2 : 1
+  versions = [current, target].map do |version|
+    segments = version.release.segments
+    Array.new(count) { |index| segments.fetch(index, 0) }
+  end
+  versions[0] == versions[1]
+end
+
+def compare_versions(current, target, level)
+  actual = requirement_text(current)
+  from = base_version(current)
+  exact = base_version(target)
+  expected = upgraded_requirement(current, target)
+  { actual: actual, from: from.to_s, exact: exact.to_s, expected: expected,
+    changed: expected != actual, allowed: within_level(from, exact, level) }
+end
+
 class GemCalls < Prism::Visitor
   attr_reader :gems
   def initialize
@@ -136,10 +155,10 @@ def evaluated_dsl(path)
   dsl
 end
 
-def read_gemfile(path)
+def read_gemfile(path, dependencies = nil)
   manifest = { "filePath" => path, "dependencies" => {} }
   locked = locked_versions
-  evaluated_dsl(path).dependencies.each do |dependency|
+  (dependencies || evaluated_dsl(path).dependencies).each do |dependency|
     groups = dependency.groups
     section = !groups.empty? && (groups - [:development, :test]).empty? ? "devDependencies" : "dependencies"
     manifest[section] ||= {}
@@ -212,9 +231,10 @@ def rewrite_file(path, targets)
 end
 
 def rewrite_plan(path, targets)
-  manifest = read_gemfile(path)
+  dependencies = evaluated_dsl(path).dependencies
+  manifest = read_gemfile(path, dependencies)
   current = manifest.fetch("dependencies").merge(manifest.fetch("devDependencies", {}))
-  changes = evaluated_dsl(path).dependencies.filter_map do |dependency|
+  changes = dependencies.filter_map do |dependency|
     target = targets[dependency.name]
     next unless target && requirement_text(target) != requirement_text(current.fetch(dependency.name))
     expected = upgraded_requirement(dependency.requirement.to_s, target)
@@ -251,17 +271,14 @@ def ruby_operation(operation, path, payload)
   when "read" then read_gemfile(path)
   when "rewrite" then rewrite_plan(path, payload)
   when "latest" then latest_version(path, payload.fetch("name"), payload["current"])
+  when "compare"
+    compare_versions(payload.fetch("current"), payload.fetch("target"), payload.fetch("level"))
   when "expected" then upgraded_requirement(payload.fetch("current"), payload.fetch("target"))
   when "version"
     value = payload.fetch("value")
     { bumpCharacter: value, bumpVersion: requirement_text(value), exactVersion: base_version(value).to_s }
   when "level"
-    count = payload.fetch("level") == "patch" ? 2 : 1
-    versions = ["current", "target"].map do |key|
-      segments = base_version(payload.fetch(key)).release.segments
-      Array.new(count) { |index| segments.fetch(index, 0) }
-    end
-    versions[0] == versions[1]
+    within_level(base_version(payload.fetch("current")), base_version(payload.fetch("target")), payload.fetch("level"))
   when "lock"
     require "bundler/cli"
     Bundler::CLI.start(["lock", "--gemfile", path, "--update", *payload.fetch("names"), "--conservative"])
