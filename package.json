@@ -1,6 +1,6 @@
 {
   "name": "codependence",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Enforce dependency version policy across projects, workspaces, and CI.",
   "keywords": [
     "ci",
