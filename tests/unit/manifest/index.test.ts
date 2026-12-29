@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as fc from "fast-check";
 import { parseSemver, isWithinLevel } from "../../../src/manifest";
 
 test("parseSemver => strips prefix and parses", () => {
@@ -51,4 +52,22 @@ test("isWithinLevel => handles prefixed versions", () => {
   assert.strictEqual(isWithinLevel("~1.0.0", "2.0.0", "minor"), false);
   assert.strictEqual(isWithinLevel("~> 5.8.0", "!= 5.8.1", "patch"), true);
   assert.strictEqual(isWithinLevel("!=5.8.0", "!=6.8.1", "minor"), false);
+});
+
+test("update levels respect version boundaries across supported prefixes", () => {
+  const segment = fc.nat({ max: 1000 });
+  const version = fc.tuple(segment, segment, segment);
+  const prefix = fc.constantFrom("", "^", "~", "~> ", "!= ");
+  const policy = fc.property(version, prefix, prefix, ([major, minor, patch], from, to) => {
+    const current = `${from}${major}.${minor}.${patch}`;
+    const nextPatch = `${to}${major}.${minor}.${patch + 1}`;
+    const nextMinor = `${to}${major}.${minor + 1}.0`;
+    const nextMajor = `${to}${major + 1}.0.0`;
+
+    assert.equal(isWithinLevel(current, nextPatch, "patch"), true);
+    assert.equal(isWithinLevel(current, nextMinor, "patch"), false);
+    assert.equal(isWithinLevel(current, nextMinor, "minor"), true);
+    assert.equal(isWithinLevel(current, nextMajor, "minor"), false);
+  });
+  fc.assert(policy);
 });

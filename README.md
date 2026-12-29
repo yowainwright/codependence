@@ -1544,20 +1544,14 @@ If there is a `.npmrc` file, there is no issue with **Codependence** monitoring 
 
 ## Development
 
-The repository uses Node.js 26 and pnpm 11. [mise](https://mise.jdx.dev/) installs the pinned development tools.
-
-```sh
-mise install
-pnpm install
-pnpm test
-```
-
+See the [contributing guide](.github/CONTRIBUTING.md) for the development toolchain and local checks.
 See [CLI sandboxes and e2e tests](tests/e2e/README.md) for manual sessions and automated scenarios.
 
 ### Release Strategy
 
 Codependence publishes securely to npm with trusted publishing, provenance attestations, and immutable GitHub release assets.
 Stable releases also provide standalone Homebrew binaries for macOS and Linux through reviewed tap updates.
+[GitHub Releases](https://github.com/yowainwright/codependence/releases) lists release notes and downloadable artifacts.
 
 ### 0.3.1 compatibility
 
@@ -1572,20 +1566,14 @@ need v1 errors and version-diff results.
 
 ### Contributing
 
-[Contributing](.github/CONTRIBUTING.md) is straightforward.
+#### Issues
 
-### Issues
+Report bugs in [GitHub Issues](https://github.com/yowainwright/codependence/issues) with context and reproduction steps.
+Report suspected vulnerabilities privately through the [security policy](.github/SECURITY.md).
 
-- Include context and reproduction steps.
-- Submit a pull request when appropriate.
+#### Pull Requests
 
-### Pull Requests
-
-- Add a test or explain why one is not needed.
-- Update the README when behavior or documentation changes.
-- Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
-
-Thank you!
+Follow the [contributing guide](.github/CONTRIBUTING.md#pull-requests) when opening a pull request.
 
 ---
 
