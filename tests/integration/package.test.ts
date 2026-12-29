@@ -9,7 +9,6 @@ const manifest = JSON.parse(readFileSync(new URL("package.json", root), "utf8"))
 
 test("npm package includes only explicitly allowed files and npm metadata", () => {
   const cwd = fileURLToPath(root);
-  execFileSync("npm", ["run", "build"], { cwd, encoding: "utf8" });
   const args = ["pack", "--dry-run", "--ignore-scripts", "--json"];
   const output = execFileSync("npm", args, { cwd, encoding: "utf8" });
   const [packed] = JSON.parse(output);

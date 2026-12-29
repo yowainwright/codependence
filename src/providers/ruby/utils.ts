@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { RUBY_RUNTIME } from "./constants";
 import { readBinaryExecFileSync } from "../../cli/utils";
 import { exec } from "../../utils/process";
+import type { Level } from "../../types";
 import type { DependencyManifest } from "../types";
 
 export const capabilities = {
@@ -12,7 +13,16 @@ export const capabilities = {
 } as const;
 
 const versionResults = new Map<string, unknown>();
-const versionOperations = new Set(["expected", "version", "level"]);
+const versionOperations = new Set(["compare", "expected", "version", "level"]);
+
+interface RubyVersionComparison {
+  actual: string;
+  from: string;
+  exact: string;
+  expected: string;
+  changed: boolean;
+  allowed: boolean;
+}
 
 export const rubyLockfilePath = (path: string): string => {
   const absolutePath = resolve(path);
@@ -77,6 +87,12 @@ export const latestRubyVersion = async (
 
 export const parseManifest = (filePath: string, content: string): DependencyManifest =>
   runRuby("parse", filePath, { content });
+
+export const rubyCompareVersions = (
+  current: string,
+  target: string,
+  level: Level,
+): RubyVersionComparison => runRuby("compare", "", { current, target, level });
 
 export const rubyExpectedVersion = (current: string, target: string): string =>
   runRuby("expected", "", { current, target });
