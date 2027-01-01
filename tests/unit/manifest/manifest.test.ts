@@ -1574,6 +1574,51 @@ version = "1.0.8"
   assert.strictEqual(readFileSync(path, "utf8"), expected);
 });
 
+test("checkFiles => preserves compound Cargo requirements in every declaration form", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "Cargo.toml");
+  const content = `[dependencies]
+semver = ">=1.0.2, <1.0.10"
+itoa = { version = ">=1.0.2, <1.0.10" }
+serde = "1.0.200"
+[dependencies.log]
+version = ">=0.4.20, <0.4.25"
+`;
+  writeFileSync(path, content);
+
+  const codependencies = [
+    { semver: "1.0.9" },
+    { itoa: "1.0.9" },
+    { log: "0.4.24" },
+    { serde: "1.0.201" },
+  ];
+  await checkFiles({ rootDir, codependencies, update: true, silent: true, level: "patch" });
+  assert.strictEqual(readFileSync(path, "utf8"), content.replace("1.0.200", "1.0.201"));
+});
+
+test("checkFiles => updates an implicit crates.io dependency when Cargo search defaults to a private registry", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "Cargo.toml");
+  const content = '[dependencies]\nitoa = "1.0.2"\n';
+  writeFileSync(path, content);
+
+  const execute = (_command: string, args: string[]) => {
+    const latest = args.includes("--registry=crates-io") ? "1.0.9" : "2.0.0";
+    return Promise.resolve(JSON.stringify({ stdout: `itoa = "${latest}"` }));
+  };
+  const restore = configureBinaryHost(
+    execute,
+    () => "{}",
+    () => Promise.resolve(""),
+  );
+  try {
+    await checkFiles({ rootDir, update: true, silent: true, codependencies: ["itoa"] });
+    assert.strictEqual(readFileSync(path, "utf8"), content.replace("1.0.2", "1.0.9"));
+  } finally {
+    restore();
+  }
+});
+
 test("checkFiles => resolves Cargo versions from each declared registry", async () => {
   const rootDir = createTestDirectory();
   const path = join(rootDir, "Cargo.toml");
@@ -1601,7 +1646,7 @@ version = "1.0.101"
     const expected = content.replace("1.0.100", "1.0.110").replace("1.0.101", "1.0.111");
     assert.strictEqual(readFileSync(path, "utf8"), expected);
     assert.deepStrictEqual(calls, [
-      ["cargo", "search", "serde-json", "--limit", "1", rootDir],
+      ["cargo", "search", "serde-json", "--limit", "1", "--registry=crates-io", rootDir],
       ["cargo", "search", "serde-json", "--limit", "1", "--registry=internal", rootDir],
     ]);
   } finally {
@@ -1663,6 +1708,30 @@ version = "1.0.101"
   try {
     await checkFiles({ rootDir, update: true, silent: true, codependencies: ["serde"] });
     assert.strictEqual(readFileSync(path, "utf8"), content.replace("1.0.100", "1.0.110"));
+  } finally {
+    restore();
+  }
+});
+
+test("checkFiles => updates a Cargo crate named constructor alongside repeated requirements", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "Cargo.toml");
+  const content = `[dependencies]
+constructor = "1.0.2"
+serde = "1.0.190"
+[dev-dependencies]
+serde = "1.0.191"
+`;
+  writeFileSync(path, content);
+
+  const restore = configureBinaryHost(
+    () => Promise.resolve(JSON.stringify({ stdout: 'constructor = "1.0.9"' })),
+    () => "{}",
+    () => Promise.resolve(""),
+  );
+  try {
+    await checkFiles({ rootDir, update: true, silent: true, codependencies: ["constructor"] });
+    assert.strictEqual(readFileSync(path, "utf8"), content.replace("1.0.2", "1.0.9"));
   } finally {
     restore();
   }
