@@ -221,4 +221,41 @@ path = "../local"
     assert.match(updated, /\[dependencies\.serde\]\nversion = "1\.0\.200"/);
     assert.match(updated, /\[dependencies\.local\]\nversion = "0\.1\.0"/);
   });
+
+  test("should end detailed tables at commented headers and read quoted fields", () => {
+    const content = `[dependencies.serde]
+version = "1.0.190"
+
+[package] # metadata
+name = "demo"
+version = "9.9.9"
+
+[dependencies.local]
+"version" = "0.1.0"
+"path" = "../local"
+
+[target."cfg(target_feature = \\"sse4.2\\")".dependencies.nix]
+"version" = "0.27.1"
+"package" = "nix"
+`;
+    writeFileSync(cargoPath, content);
+
+    const provider = new RustProvider();
+    const manifest = provider.readManifest(cargoPath);
+
+    assert.deepStrictEqual(manifest.dependencies, {
+      serde: "1.0.190",
+      nix: "0.27.1",
+    });
+    assert.deepStrictEqual(manifest.devDependencies, {});
+
+    provider.writeManifest(cargoPath, {
+      filePath: cargoPath,
+      dependencies: { serde: "1.0.200", nix: "0.28.0" },
+      devDependencies: {},
+    });
+    const updated = readFileSync(cargoPath, "utf8");
+    assert.match(updated, /\[package\] # metadata\nname = "demo"\nversion = "9\.9\.9"/);
+    assert.match(updated, /"version" = "0\.28\.0"/);
+  });
 });

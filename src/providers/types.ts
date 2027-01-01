@@ -193,6 +193,16 @@ export interface ParsedVersionTag {
 
 export type CargoSectionTarget = "dependencies" | "devDependencies";
 
+export interface CargoSection {
+  readonly section: CargoSectionTarget;
+  readonly alias?: string;
+}
+
+export interface CargoTable extends CargoSection {
+  readonly start: number;
+  readonly end: number;
+}
+
 export interface ParsedCondaDependencyLine {
   readonly name: string;
   readonly version: string;
