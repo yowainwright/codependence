@@ -63,7 +63,10 @@ export interface ManifestChanges extends LoadedManifest {
   updates: DepsToUpdate;
 }
 
-export interface DependencySections {
+export interface DependencySections extends Pick<
+  DependencyManifest,
+  "dependencyVersionsBySection"
+> {
   dependencies?: Record<string, string>;
   dependencyVersions?: Record<string, readonly string[]>;
   resolvedDependencyVersions?: ResolvedDependencyVersions;

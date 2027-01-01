@@ -17,6 +17,7 @@ import { NodeJSProvider } from "../../../src/providers/nodejs";
 import { versionCache, requestDeduplicator } from "../../../src/manifest";
 import * as manifest from "../../../src/manifest";
 import { Prompt } from "../../../src/dx";
+import { configureBinaryHost } from "../../../src/cli/utils";
 
 const constructJsonWithAllDependencyTypesJson = {
   name: "foo",
@@ -1546,6 +1547,124 @@ test("checkFiles => updates rust manifests with normalized package names", async
     assert.match(updated, /serde_json = "1\.0\.145"/);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("checkFiles => preserves unselected Cargo declarations and applies the level to each requirement", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "Cargo.toml");
+  const content = `[dependencies]
+log = "0.4.20"
+old_itoa = { package = "itoa", version = "0.4" }
+[dependencies.itoa]
+version = "1.0.9"
+[dev-dependencies.test_itoa]
+package = "itoa"
+version = "1.0.8"
+`;
+  writeFileSync(path, content);
+
+  const options = { rootDir, update: true, silent: true, level: "patch" } as const;
+  await checkFiles({ ...options, codependencies: [{ log: "0.4.21" }] });
+  const logUpdated = content.replace("0.4.20", "0.4.21");
+  assert.strictEqual(readFileSync(path, "utf8"), logUpdated);
+
+  await checkFiles({ ...options, codependencies: [{ itoa: "1.0.10" }] });
+  const expected = logUpdated.replace("1.0.9", "1.0.10").replace("1.0.8", "1.0.10");
+  assert.strictEqual(readFileSync(path, "utf8"), expected);
+});
+
+test("checkFiles => resolves Cargo versions from each declared registry", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "Cargo.toml");
+  const content = `[dependencies.serde_json]
+version = "1.0.100"
+[dev-dependencies.internal_json]
+package = "serde_json"
+registry = "internal"
+version = "1.0.101"
+`;
+  writeFileSync(path, content);
+  const calls: string[][] = [];
+  const execute = (command: string, args: string[], cwd: string) => {
+    calls[calls.length] = [command, ...args, cwd];
+    const latest = args.includes("--registry=internal") ? "1.0.111" : "1.0.110";
+    return Promise.resolve(JSON.stringify({ stdout: `serde_json = "${latest}"` }));
+  };
+  const restore = configureBinaryHost(
+    execute,
+    () => "{}",
+    () => Promise.resolve(""),
+  );
+  try {
+    await checkFiles({ rootDir, update: true, silent: true, codependencies: ["serde-json"] });
+    const expected = content.replace("1.0.100", "1.0.110").replace("1.0.101", "1.0.111");
+    assert.strictEqual(readFileSync(path, "utf8"), expected);
+    assert.deepStrictEqual(calls, [
+      ["cargo", "search", "serde-json", "--limit", "1", rootDir],
+      ["cargo", "search", "serde-json", "--limit", "1", "--registry=internal", rootDir],
+    ]);
+  } finally {
+    restore();
+  }
+});
+
+test("checkFiles => leaves Cargo files unchanged when registries disagree on the same requirement", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "Cargo.toml");
+  const content = `[dependencies]
+log = "0.4.20"
+serde = "1.0.100"
+[dev-dependencies.internal_serde]
+package = "serde"
+registry = "internal"
+version = "1.0.100"
+`;
+  writeFileSync(path, content);
+  const execute = (_command: string, args: string[]) => {
+    const latest = args.includes("--registry=internal") ? "1.0.111" : "1.0.110";
+    return Promise.resolve(JSON.stringify({ stdout: `serde = "${latest}"` }));
+  };
+  const restore = configureBinaryHost(
+    execute,
+    () => "{}",
+    () => Promise.resolve(""),
+  );
+  try {
+    const codependencies = [{ log: "0.4.21" }, "serde"];
+    const result = checkFiles({ rootDir, update: true, silent: true, codependencies });
+    await assert.rejects(result, /Conflicting Cargo registry versions for serde@1\.0\.100/);
+    assert.strictEqual(readFileSync(path, "utf8"), content);
+  } finally {
+    restore();
+  }
+});
+
+test("checkFiles => leaves a Cargo requirement alone when its registry has no matching crate", async () => {
+  const rootDir = createTestDirectory();
+  const path = join(rootDir, "Cargo.toml");
+  const content = `[dependencies]
+serde = "1.0.100"
+[dev-dependencies.internal_serde]
+package = "serde"
+registry = "internal"
+version = "1.0.101"
+`;
+  writeFileSync(path, content);
+  const execute = (_command: string, args: string[]) => {
+    const stdout = args.includes("--registry=internal") ? "" : 'serde = "1.0.110"';
+    return Promise.resolve(JSON.stringify({ stdout }));
+  };
+  const restore = configureBinaryHost(
+    execute,
+    () => "{}",
+    () => Promise.resolve(""),
+  );
+  try {
+    await checkFiles({ rootDir, update: true, silent: true, codependencies: ["serde"] });
+    assert.strictEqual(readFileSync(path, "utf8"), content.replace("1.0.100", "1.0.110"));
+  } finally {
+    restore();
   }
 });
 

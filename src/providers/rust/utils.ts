@@ -1,17 +1,15 @@
 import type { CargoSection, CargoSectionTarget, CargoTable, DependencyManifest } from "../types";
 import { updateScalarRange } from "../infra";
+import { appendDependencyVersion, type MutableManifest } from "../utils";
 import {
-  maskTomlMultilineStrings,
   readTomlAssignment,
   readTomlString,
+  tomlParts,
+  unquoteTomlKey,
   type TomlAssignment,
+  type TomlPart,
 } from "../toml";
-import {
-  CARGO_LOCAL_SOURCES,
-  CARGO_PATTERNS,
-  CARGO_SECTION_PREFIX_LENGTHS,
-  CARGO_SECTION_TARGETS,
-} from "./constants";
+import { CARGO_PATTERNS, CARGO_SECTION_PREFIX_LENGTHS, CARGO_SECTION_TARGETS } from "./constants";
 
 export const capabilities = {
   supportsLatestResolution: true,
@@ -20,31 +18,119 @@ export const capabilities = {
 } as const;
 
 export const parseManifest = (filePath: string, content: string): DependencyManifest => {
-  const sections: Record<CargoSectionTarget, Record<string, string>> = {
-    dependencies: {},
-    devDependencies: {},
-  };
-  for (const { section, name, version } of cargoDependencies(content)) {
-    sections[section][name] = version.value;
+  const dependencies: MutableManifest = { filePath, dependencies: {} };
+  const devDependencies: MutableManifest = { filePath, dependencies: {} };
+  const sections = { dependencies, devDependencies };
+  const versions: MutableManifest = { filePath, dependencies: {} };
+  const registries = new Map<string, Map<string, Set<string>>>();
+  for (const { section, name, version, registry } of cargoDependencies(content)) {
+    appendDependencyVersion(sections[section], name, version.value);
+    appendDependencyVersion(versions, name, version.value);
+    recordCargoRegistry(registries, name, version.value, registry);
   }
-  return { filePath, ...sections };
+  const manifest = {
+    filePath,
+    dependencies: dependencies.dependencies,
+    devDependencies: devDependencies.dependencies,
+  };
+  return withCargoVersions(manifest, sections, versions, registries);
+};
+
+const withCargoVersions = (
+  manifest: DependencyManifest,
+  sections: Record<CargoSectionTarget, MutableManifest>,
+  versions: MutableManifest,
+  registries: Map<string, Map<string, Set<string>>>,
+): DependencyManifest => {
+  const repeated = Object.entries(versions.dependencyVersions ?? {}).filter(
+    ([, values]) => values.length > 1,
+  );
+  if (repeated.length) {
+    manifest.dependencyVersions = Object.fromEntries(repeated);
+    manifest.dependencyVersionsBySection = {
+      dependencies: sections.dependencies.dependencyVersions,
+      devDependencies: sections.devDependencies.dependencyVersions,
+    };
+  }
+  const entries = Array.from(
+    registries,
+    ([name, versions]) => [name, cargoRegistryLists(versions)] as const,
+  ).filter(([, versions]) => versions.length);
+  if (entries.length) {
+    manifest.cargoRegistries = Object.fromEntries(
+      entries.map(([name, versions]) => [name, Object.fromEntries(versions)]),
+    );
+  }
+  return manifest;
+};
+
+const cargoRegistryLists = (versions: Map<string, Set<string>>) => {
+  const sources = new Map<string, string[]>();
+  for (const [version, registries] of versions) {
+    const implicit = registries.size === 1 && registries.has("");
+    if (!implicit) sources.set(version, Array.from(registries));
+  }
+  return Array.from(sources);
+};
+
+const recordCargoRegistry = (
+  refs: Map<string, Map<string, Set<string>>>,
+  name: string,
+  version: string,
+  registry: string,
+): void => {
+  const sources = refs.get(name) ?? new Map<string, Set<string>>();
+  const registries = sources.get(version) ?? new Set<string>();
+  registries.add(registry);
+  sources.set(version, registries);
+  refs.set(name, sources);
 };
 
 export const updateManifest = (content: string, manifest: DependencyManifest): string => {
-  const lines = content.split("\n");
-  for (const { section, index, name, alias, version } of cargoDependencies(content)) {
-    const dependencies = manifest[section];
-    const next = dependencies?.[name] || dependencies?.[alias];
-    if (!next) continue;
-    lines[index] = updateScalarRange(lines[index], version, next);
+  const parts: string[] = [];
+  let end = 0;
+  for (const declaration of cargoDependencies(content)) {
+    const { version } = declaration;
+    const next = cargoTargetVersion(manifest, declaration);
+    const unchanged = !next || next === version.value;
+    if (unchanged) continue;
+    const segment = content.slice(end, version.end);
+    const range = { ...version, start: version.start - end, end: segment.length };
+    parts[parts.length] = updateScalarRange(segment, range, next);
+    end = version.end;
   }
-  return lines.join("\n");
+  parts[parts.length] = content.slice(end);
+  return parts.join("");
+};
+
+type CargoDeclaration = NonNullable<ReturnType<typeof readCargoFields>> & {
+  section: CargoSectionTarget;
+};
+
+const cargoTargetVersion = (manifest: DependencyManifest, declaration: CargoDeclaration) => {
+  const { name, version } = declaration;
+  const { resolvedDependencyVersions } = manifest;
+  if (resolvedDependencyVersions) return resolvedDependencyVersions[name]?.[version.value];
+  return cargoManifestTarget(manifest, declaration);
+};
+
+const cargoManifestTarget = (manifest: DependencyManifest, declaration: CargoDeclaration) => {
+  const { section, name, alias, version } = declaration;
+  const dependencies = manifest[section];
+  if (!dependencies) return undefined;
+  if (!Object.hasOwn(dependencies, name)) {
+    return Object.hasOwn(dependencies, alias) ? dependencies[alias] : undefined;
+  }
+  const versions = manifest.dependencyVersionsBySection?.[section]?.[name];
+  const target = dependencies[name];
+  const unchanged = versions?.at(-1) === target;
+  return unchanged ? version.value : target;
 };
 
 export const readLatestCargoVersion = (stdout: string, packageName: string): string => {
   const name = normalizeCargoPackageName(packageName);
   for (const line of stdout.split("\n")) {
-    const dependency = readCargoDependency(line);
+    const dependency = readCargoDependency(readTomlAssignment(line));
     if (!dependency) continue;
     if (normalizeCargoPackageName(dependency.alias) === name) return dependency.version.value;
   }
@@ -58,30 +144,30 @@ export const isCargoPackageName = (name: string): boolean =>
   name.length > 0 && !/[^A-Za-z0-9_-]/.test(name);
 
 function* cargoDependencies(content: string) {
-  const masked = maskTomlMultilineStrings(content);
-  const lines = masked.split("\n");
-  for (const table of readCargoTables(lines)) {
+  const statements = Array.from(tomlParts(content, "\n"));
+  for (const table of readCargoTables(statements)) {
+    const body = statements.slice(table.start, table.end);
     if (!table.alias) {
-      yield* readCargoDependencyLines(lines, table);
+      yield* readCargoDependencyLines(body, table.section);
       continue;
     }
-    const dependency = readDetailedDependency(lines, table, table.alias);
-    if (dependency) yield dependency;
+    const dependency = readCargoFields(body, table.alias);
+    if (dependency) yield { ...dependency, section: table.section };
   }
 }
 
-function* readCargoTables(lines: string[]): Iterable<CargoTable> {
+function* readCargoTables(statements: TomlPart[]): Iterable<CargoTable> {
   let table: CargoSection | null = null;
   let start = 0;
-  for (const [index, line] of lines.entries()) {
-    const header = CARGO_PATTERNS.HEADER.exec(line);
+  for (const [index, { text }] of statements.entries()) {
+    const header = CARGO_PATTERNS.HEADER.exec(text);
     if (!header) continue;
     if (table) yield { ...table, start, end: index };
     const singleTable = header[1] === "[" && header[3] === "]";
     table = singleTable ? parseCargoSection(header[2]) : null;
     start = index + 1;
   }
-  if (table) yield { ...table, start, end: lines.length };
+  if (table) yield { ...table, start, end: statements.length };
 }
 
 const parseCargoSection = (section: string): CargoSection | null => {
@@ -97,69 +183,44 @@ const parseCargoSection = (section: string): CargoSection | null => {
   return { section: target, alias };
 };
 
-const readDetailedDependency = (lines: string[], table: CargoTable, alias: string) => {
-  const fields = readDetailedFields(lines, table);
-  const local = [...CARGO_LOCAL_SOURCES].some((source) => fields.has(source));
-  if (local) return null;
-  const versionField = fields.get("version");
-  if (!versionField) return null;
-  const version = readTomlString(versionField.assignment);
-  if (!version) return null;
-  const packageField = fields.get("package");
-  const packageName = readTomlString(packageField?.assignment ?? null);
-  const name = packageName?.value ?? alias;
-  return { name, alias, version, index: versionField.index, section: table.section };
-};
-
-const readDetailedFields = (lines: string[], { start, end }: CargoTable) => {
-  const body = lines.slice(start, end);
-  const fields = body.flatMap((line, offset) => {
-    const assignment = readTomlAssignment(line);
-    if (!assignment) return [];
-    const key = unquoteTomlKey(assignment.key);
-    const index = start + offset;
-    return [[key, { assignment, index }]] as const;
-  });
-  return new Map(fields);
-};
-
-function* readCargoDependencyLines(lines: string[], { section, start, end }: CargoTable) {
-  for (let index = start; index < end; index += 1) {
-    const dependency = readCargoDependency(lines[index]);
-    if (dependency) yield { ...dependency, section, index };
+function* readCargoDependencyLines(parts: TomlPart[], section: CargoSectionTarget) {
+  for (const { text, offset } of parts) {
+    const dependency = readCargoDependency(readTomlAssignment(text, offset));
+    if (dependency) yield { ...dependency, section };
   }
 }
 
-const readCargoDependency = (line: string) => {
-  const entry = readTomlAssignment(line);
+const readCargoDependency = (entry: TomlAssignment | null) => {
   if (!entry) return null;
-  const alias = entry.key.replace(/^"([^"]+)"$/, "$1");
+  const alias = unquoteTomlKey(entry.key);
   if (!isCargoPackageName(alias)) return null;
   if (entry.value.startsWith("{")) return readInlineDependency(entry, alias);
   const version = readTomlString(entry);
-  return version ? { alias, name: alias, version } : null;
+  return version ? { alias, name: alias, version, registry: "" } : null;
 };
 
 const readInlineDependency = ({ value, valueOffset }: TomlAssignment, alias: string) => {
-  const end = value.indexOf("}");
-  if (end < 0) return null;
-  let name = alias;
-  let version;
-  for (const part of value.slice(1, end).matchAll(/[^,]+/g)) {
-    const entry = readTomlAssignment(part[0], valueOffset + 1 + part.index);
-    const field = readTomlString(entry);
-    if (!field) continue;
-    const key = unquoteTomlKey(field.key);
-    if (CARGO_LOCAL_SOURCES.has(key)) return null;
-    if (key === "package") name = field.value;
-    if (key === "version") version = field;
-  }
-  return version ? { alias, name, version } : null;
+  const body = tomlParts(value.slice(1), "}", valueOffset + 1).next().value;
+  const closed = body && value[body.text.length + 1] === "}";
+  if (!closed) return null;
+  const fields = tomlParts(body.text, ",", body.offset);
+  const dependency = readCargoFields(fields, alias);
+  const compound = dependency?.version.value.includes(",");
+  return compound ? null : dependency;
 };
 
-const unquoteTomlKey = (key: string): string => {
-  const basic = key.startsWith('"') && key.endsWith('"');
-  if (basic) return key.slice(1, -1).replace(/\\(.)/g, "$1");
-  const literal = key.startsWith("'") && key.endsWith("'");
-  return literal ? key.slice(1, -1) : key;
+const readCargoFields = (parts: Iterable<TomlPart>, alias: string) => {
+  const fields = new Map<string, TomlAssignment>();
+  for (const { text, offset } of parts) {
+    const field = readTomlAssignment(text, offset);
+    if (field) fields.set(unquoteTomlKey(field.key), field);
+  }
+  const local = fields.has("path") || fields.has("git");
+  if (local) return null;
+  const version = readTomlString(fields.get("version"));
+  if (!version) return null;
+  const fieldValue = (key: string) => readTomlString(fields.get(key))?.value ?? "";
+  const name = fieldValue("package") || alias;
+  const registry = fieldValue("registry");
+  return { alias, name, version, registry };
 };

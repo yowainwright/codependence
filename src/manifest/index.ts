@@ -861,6 +861,8 @@ const resolveProviderVersion = async (
   packageName: string,
 ): Promise<string | VersionResolution> => {
   if (language === LANGUAGES.RUBY) return resolveRubyVersion(provider, manifests, packageName);
+  if (provider instanceof RustProvider)
+    return resolveCargoVersion(provider, manifests, packageName);
   const currentRefs = currentVersionRefsFor(manifests, packageName);
   const currentVersions = Object.keys(currentRefs);
   if (!resolvePerVersion(language, currentVersions.length)) {
@@ -920,6 +922,70 @@ const rubyVersionOwners = (
   return versions.map((current) => ({ current, provider }));
 };
 
+const cargoVersionOwners = (loaded: LoadedManifest, name: string) => {
+  const { provider, manifest, path } = loaded;
+  if (!(provider instanceof RustProvider)) return [];
+  const normalize = provider.normalizePackageName;
+  const key = normalize(name);
+  const packages = collectDepNamesFromManifest(manifest).filter(
+    (entry) => normalize(entry) === key,
+  );
+  const cwd = dirname(path);
+  return Array.from(new Set(packages)).flatMap((entry) =>
+    cargoRegistryOwners(manifest, entry, cwd),
+  );
+};
+
+const cargoRegistryOwners = (manifest: DependencyManifest, name: string, cwd: string) => {
+  const sources = manifest.cargoRegistries?.[name];
+  return manifestVersionsFor(manifest, name).flatMap((current) => {
+    const registries = sources?.[current] ?? [""];
+    return cargoRegistryScopes(registries, current, cwd);
+  });
+};
+
+const cargoRegistryScopes = (registries: readonly string[], current: string, cwd: string) =>
+  registries.map((registry) => ({ current, cwd, registry }));
+
+const resolveCargoVersion = async (
+  provider: RustProvider,
+  manifests: LoadedManifest[],
+  name: string,
+): Promise<string | VersionResolution> => {
+  const owners = manifests.flatMap((manifest) => cargoVersionOwners(manifest, name));
+  if (!owners.length) return provider.getLatestVersion(name);
+  const resolutions = await resolveCargoRegistries(provider, name, owners);
+  const version = Array.from(resolutions.values()).find(Boolean) ?? "";
+  const resolved = version && resolutions.size > 1;
+  if (!resolved) return version;
+  const entries = Array.from(resolutions, ([current, latest]) => [current, latest || current]);
+  return { version, resolvedVersions: Object.fromEntries(entries) };
+};
+
+const resolveCargoRegistries = async (
+  provider: RustProvider,
+  name: string,
+  owners: ReturnType<typeof cargoRegistryScopes>,
+): Promise<Map<string, string>> => {
+  const latestBySource = new Map<string, string>();
+  const resolutions = new Map<string, string>();
+  for (const { current, cwd, registry } of owners) {
+    const source = JSON.stringify([cwd, registry]);
+    const latest =
+      latestBySource.get(source) ?? (await provider.getLatestVersion(name, registry, cwd));
+    latestBySource.set(source, latest);
+    const previous = resolutions.get(current);
+    const conflict = previous !== undefined && previous !== latest;
+    if (conflict) {
+      throw new Error(
+        `Conflicting Cargo registry versions for ${name}@${current}; configure separate targets.`,
+      );
+    }
+    resolutions.set(current, latest);
+  }
+  return resolutions;
+};
+
 const resolutionCachePrefix = (
   manifests: LoadedManifest[],
   language: ProviderLanguage,
@@ -934,6 +1000,11 @@ const resolutionCachePrefix = (
       : "";
   const managerContext = `${language}:${packageManager}`;
   const base = sourceContext ? `${managerContext}:${sourceContext}` : managerContext;
+  if (language === LANGUAGES.RUST) {
+    const cargo = manifests.filter((manifest) => manifest.language === language);
+    const scopes = cargo.map(({ manifest, path }) => [path, manifest]);
+    return `${base}:${JSON.stringify(scopes)}`;
+  }
   const usesTaggedRefs = language === LANGUAGES.DOCKER || language === LANGUAGES.GITHUB_ACTIONS;
   const usesVersionFamilies = language === LANGUAGES.RUBY || language === LANGUAGES.JAVA;
   const usesCurrentRefs = usesTaggedRefs || usesVersionFamilies;
@@ -1082,13 +1153,14 @@ const usesExplicitSemverPins = ({ capabilities }: DependencyProvider): boolean =
   !capabilities.supportsLatestResolution && capabilities.versionStrategy === "semver";
 
 const repeatedPinNames = ({ provider, manifest }: LoadedManifest): string[] => {
-  if (!usesExplicitSemverPins(provider)) return [];
+  const comparePins = usesExplicitSemverPins(provider) || provider.language === LANGUAGES.RUST;
+  if (!comparePins) return [];
   const entries = Object.entries(manifest.dependencyVersions ?? {});
   return entries.flatMap(([name, versions]) => (versions.length > 1 ? [name] : []));
 };
 
 const resolveFileCheckVersions = async (context: FileCheckContext): Promise<FileCheckVersions> => {
-  const { options, manifests, versionResolver, isPreciseMode } = context;
+  const { options, manifests, isPreciseMode } = context;
   const codependencies = options.codependencies || [];
   const depNames = codependencies
     .map((dep) => (typeof dep === "string" ? dep : Object.keys(dep)[0]))
@@ -1102,18 +1174,43 @@ const resolveFileCheckVersions = async (context: FileCheckContext): Promise<File
     : {};
   if (isPreciseMode)
     versionMap = await resolvePreciseModeDeps(manifests, versionMap, resolutionOptions);
+  const selection = manifests.reduce(aliasDependencies, { versionMap, depNames });
+  recordVersionTargets(context, selection.versionMap);
+  return selection;
+};
+
+const recordVersionTargets = (context: FileCheckContext, versionMap: Record<string, string>) => {
+  const { options, manifests, versionResolver } = context;
   const perVersionNames =
     options.language === LANGUAGES.JAVA
       ? Object.keys(versionMap)
       : manifests.flatMap(repeatedPinNames);
-  const resolutions = versionResolver.resolvedDependencyVersions;
+  const { provider, resolvedDependencyVersions: resolutions } = versionResolver;
+  if (provider instanceof RustProvider) aliasCargoResolutions(provider, manifests, resolutions);
   for (const name of perVersionNames) {
     if (!Object.hasOwn(versionMap, name)) continue;
     if (Object.hasOwn(resolutions, name)) continue;
     const versions = manifests.flatMap(({ manifest }) => manifestVersionsFor(manifest, name));
     resolutions[name] = dependencyVersionResolutions(versions, versionMap[name]);
   }
-  return manifests.reduce(aliasDependencies, { versionMap, depNames });
+};
+
+const aliasCargoResolutions = (
+  provider: RustProvider,
+  manifests: LoadedManifest[],
+  resolutions: ResolvedDependencyVersions,
+) => {
+  const normalize = provider.normalizePackageName;
+  const entries = Object.entries(resolutions).map(
+    ([name, versions]) => [normalize(name), versions] as const,
+  );
+  const aliased = new Map(entries);
+  const names = collectAllDepNamesFromManifests(manifests);
+  for (const name of names) {
+    if (Object.hasOwn(resolutions, name)) continue;
+    const versions = aliased.get(normalize(name));
+    if (versions) resolutions[name] = versions;
+  }
 };
 
 const resolvePreciseModeDeps = async (
@@ -1325,6 +1422,7 @@ const selectedPinVersions = (
   );
   const resolutions = Object.fromEntries(versions);
   changes.forEach(({ name, actual, expected }) => {
+    if (!Object.hasOwn(resolutions, name)) resolutions[name] = {};
     resolutions[name][actual] = expected;
   });
   return resolutions;
@@ -1343,7 +1441,10 @@ const applyManifestUpdates = async (
   const { depList } = updates;
   const source = deps ? { ...manifest, dependencies: {} } : manifest;
   const updatedManifest = constructJson(source, updates, options.debug);
-  if (usesExplicitSemverPins(provider)) {
+  if (provider.language === LANGUAGES.RUST) {
+    const changes = depList.concat(updates.devDepList);
+    updatedManifest.resolvedDependencyVersions = selectedPinVersions(manifest, changes);
+  } else if (usesExplicitSemverPins(provider)) {
     updatedManifest.resolvedDependencyVersions = selectedPinVersions(manifest, depList);
   } else if (manifest.dependencyVersions) {
     const manifestOnly = !provider.capabilities.supportsLatestResolution;

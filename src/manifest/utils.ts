@@ -251,8 +251,18 @@ export const compareManifest = (
   const { level = "major", versionStrategy = "semver" } = options;
   const context = { ...options, targets, level, versionStrategy };
   return {
-    depList: compareSection(manifest.dependencies, manifest, context),
-    devDepList: compareSection(manifest.devDependencies, manifest, context),
+    depList: compareSection(
+      manifest.dependencies,
+      manifest,
+      context,
+      manifest.dependencyVersionsBySection?.dependencies,
+    ),
+    devDepList: compareSection(
+      manifest.devDependencies,
+      manifest,
+      context,
+      manifest.dependencyVersionsBySection?.devDependencies,
+    ),
     peerDepList: compareSection(manifest.peerDependencies, manifest, context),
     optionalDepList: compareSection(manifest.optionalDependencies, manifest, context),
   };
@@ -295,6 +305,7 @@ const compareSection = (
   dependencies: Record<string, string> | undefined,
   manifest: DependencySections,
   context: DependencyUpdateContext,
+  sectionVersions: Record<string, readonly string[]> = {},
 ): DepToUpdateItem[] => {
   if (!dependencies) return [];
   const resolved = manifest.resolvedDependencyVersions;
@@ -304,7 +315,7 @@ const compareSection = (
     const target = context.targets[name];
     const perVersion = resolved && Object.hasOwn(resolved, name);
     if (perVersion) {
-      const entries = Object.entries(resolved[name]);
+      const entries = sectionVersionTargets(resolved[name], sectionVersions[name]);
       byName.set(name, compareResolved(name, entries, context));
       if (entries.length) return;
     }
@@ -319,6 +330,18 @@ const compareSection = (
   if (!byName.size) return updates;
   const changes = Object.keys(resolved).flatMap((name) => byName.get(name) ?? []);
   return updates.concat(changes);
+};
+
+const sectionVersionTargets = (
+  versions: Readonly<Record<string, string>>,
+  sectionVersions?: readonly string[],
+): [string, string][] => {
+  if (!sectionVersions) return Object.entries(versions);
+  const targets = new Map<string, string>();
+  for (const current of sectionVersions) {
+    if (Object.hasOwn(versions, current)) targets.set(current, versions[current]);
+  }
+  return Array.from(targets);
 };
 
 const compareResolved = (

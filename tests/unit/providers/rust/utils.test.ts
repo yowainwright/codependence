@@ -62,6 +62,10 @@ for (const [order, fields] of aliasCases) {
 
 const skippedCases = [
   ["path dependency with a version", `version = "1.0.0"\n"path" = '../local'`],
+  [
+    "dependency with an escaped path key",
+    String.raw`"p\u0061th" = '../local'` + '\nversion = "1.0.0"',
+  ],
   ["Git dependency with a version", `'git' = "https://example.com/repo"\nversion = "1.0.0"`],
   ["inherited workspace dependency", `workspace = true\nfeatures = ["derive"]`],
 ] as const;
@@ -115,3 +119,67 @@ for (const [scenario, delimiter, newline] of multilineCases) {
     assert.strictEqual(actual, expected);
   });
 }
+
+test("leaves Cargo metadata after a nested TOML array untouched", () => {
+  const content = `[dependencies]
+serde = "1.0.190"
+[package.metadata.some-tool]
+items = [
+  ["dependencies"]
+]
+serde = "0.1.0"
+`;
+  const manifest = parseManifest(cargoPath, content);
+  assert.deepStrictEqual(manifest.dependencies, { serde: "1.0.190" });
+
+  const next = { ...manifest, dependencies: { serde: "1.0.200" } };
+  assert.strictEqual(updateManifest(content, next), content.replace("1.0.190", "1.0.200"));
+});
+
+test("reads triple-quoted Cargo package names and rewrites only the version value", () => {
+  const content = `[dependencies.renamed]
+package = """serde"""
+version = '''
+1.0.190''' # keep the opening newline and delimiters
+`;
+  const manifest = parseManifest(cargoPath, content);
+  assert.deepStrictEqual(manifest.dependencies, { serde: "1.0.190" });
+
+  const next = { ...manifest, dependencies: { serde: "1.0.200" } };
+  assert.strictEqual(updateManifest(content, next), content.replace("1.0.190", "1.0.200"));
+});
+
+test("preserves repeated Cargo requirements when writing a parsed manifest", () => {
+  const content = `[dependencies]
+log = "0.4.20"
+old_itoa = { package = "itoa", version = "0.4" }
+[dependencies.itoa]
+version = "1.0.9"
+`;
+  const manifest = parseManifest(cargoPath, content);
+  const dependencies = { ...manifest.dependencies, log: "0.4.21" };
+  const actual = updateManifest(content, { ...manifest, dependencies });
+  assert.strictEqual(actual, content.replace("0.4.20", "0.4.21"));
+});
+
+test("updates Cargo aliases by name and preserves compound inline requirements", () => {
+  const content = `[dependencies]
+unchanged = "1"
+compound = { version = ">=1, <2" }
+[dependencies.renamed]
+package = "serde"
+version = "1.0.190"
+`;
+  const next = { filePath: cargoPath, dependencies: { renamed: "1.0.200", compound: "2" } };
+  assert.strictEqual(updateManifest(content, next), content.replace("1.0.190", "1.0.200"));
+});
+
+test("decodes a continued Cargo version and keeps the surrounding CRLF and quotes", () => {
+  const continuation = "1.0.\\\r\n   190";
+  const content = `[dependencies.serde]\r\nversion = """\r\n${continuation}""" # keep\r\n`;
+  const manifest = parseManifest(cargoPath, content);
+  assert.deepStrictEqual(manifest.dependencies, { serde: "1.0.190" });
+
+  const next = { ...manifest, dependencies: { serde: "1.0.200" } };
+  assert.strictEqual(updateManifest(content, next), content.replace(continuation, "1.0.200"));
+});
