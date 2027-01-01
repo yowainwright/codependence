@@ -35,7 +35,11 @@ export interface DependencyManifest {
   version?: string;
   dependencies: Record<string, string>;
   dependencyVersions?: Record<string, readonly string[]>;
+  dependencyVersionsBySection?: Partial<
+    Record<CargoSectionTarget, Record<string, readonly string[]>>
+  >;
   dependencyRefs?: ResolvedDependencyVersions;
+  cargoRegistries?: Record<string, Record<string, readonly string[]>>;
   resolvedDependencyVersions?: ResolvedDependencyVersions;
   devDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;

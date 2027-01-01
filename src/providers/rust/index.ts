@@ -22,9 +22,10 @@ export class RustProvider implements DependencyProvider {
 
   normalizePackageName = normalizeCargoPackageName;
 
-  async getLatestVersion(packageName: string): Promise<string> {
-    const args = ["search", packageName, "--limit", "1"];
-    const result = await exec(CARGO_PACKAGE_MANAGER, args);
+  async getLatestVersion(packageName: string, registry = "", cwd?: string): Promise<string> {
+    const source = registry ? [`--registry=${registry}`] : [];
+    const args = ["search", packageName, "--limit", "1", ...source];
+    const result = await exec(CARGO_PACKAGE_MANAGER, args, { cwd });
     return readLatestCargoVersion(result.stdout, packageName);
   }
 
