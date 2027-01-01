@@ -8,17 +8,60 @@ export const capabilities = {
   versionStrategy: "semver",
 } as const;
 
-const parseCargoSection = (section: string): CargoSectionTarget | null => {
-  const path = section.trim();
-  const name = path.slice(path.lastIndexOf(".") + 1);
-  if (name === "dependencies") return "dependencies";
-  if (name === "dev-dependencies") return "devDependencies";
-  if (name === "build-dependencies") return "devDependencies";
-  return null;
-};
-
 export const isCargoPackageName = (name: string): boolean =>
   name.length > 0 && !/[^A-Za-z0-9_-]/.test(name);
+
+const SECTION_TARGETS: Record<string, CargoSectionTarget> = {
+  dependencies: "dependencies",
+  "dev-dependencies": "devDependencies",
+  "build-dependencies": "devDependencies",
+};
+
+interface CargoSection {
+  section: CargoSectionTarget;
+  alias?: string;
+}
+
+const splitTomlPath = (section: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let quote = "";
+  for (const char of section.trim()) {
+    if (quote) {
+      if (char === quote) quote = "";
+      current += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === ".") {
+      parts[parts.length] = current;
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  parts[parts.length] = current;
+  return parts.map((part) => part.trim().replace(/^"([^"]+)"$/, "$1").replace(/^'([^']+)'$/, "$1"));
+};
+
+const parseCargoSection = (section: string): CargoSection | null => {
+  const path = splitTomlPath(section);
+  const dependencyIndex = path.findIndex((part) => Object.hasOwn(SECTION_TARGETS, part));
+  if (dependencyIndex < 0) return null;
+  const prefix = path.slice(0, dependencyIndex);
+  const isValidPrefix =
+    prefix.length === 0 ||
+    (prefix.length === 1 && prefix[0] === "workspace") ||
+    (prefix.length === 2 && prefix[0] === "target");
+  if (!isValidPrefix) return null;
+  const target = SECTION_TARGETS[path[dependencyIndex]];
+  const rest = path.slice(dependencyIndex + 1);
+  if (rest.length === 0) return { section: target };
+  if (rest.length === 1 && isCargoPackageName(rest[0])) {
+    return { section: target, alias: rest[0] };
+  }
+  return null;
+};
 
 const LOCAL_SOURCES = new Set(["path", "git"]);
 
@@ -60,18 +103,54 @@ export const readLatestCargoVersion = (stdout: string, packageName: string): str
   return "";
 };
 
+interface DetailedDependency {
+  section: CargoSectionTarget;
+  alias: string;
+  name: string;
+  version: ReturnType<typeof readTomlString>;
+  index: number;
+  local: boolean;
+}
+
 function* cargoDependencies(lines: string[]) {
   let section: CargoSectionTarget | null = null;
+  let detailed: DetailedDependency | null = null;
+  const flushDetailed = () => {
+    const version = detailed?.version;
+    if (!detailed || !version || detailed.local) return null;
+    const { section: target, alias, name, index } = detailed;
+    return { alias, name, version, section: target, index };
+  };
   for (const [index, line] of lines.entries()) {
     const header = TOML_SECTION.exec(line);
     if (header) {
-      section = parseCargoSection(header[1]);
+      const completed = flushDetailed();
+      if (completed) yield completed;
+      const parsed = parseCargoSection(header[1]);
+      section = parsed?.section ?? null;
+      detailed =
+        parsed?.alias && section
+          ? { section, alias: parsed.alias, name: parsed.alias, version: null, index, local: false }
+          : null;
+      continue;
+    }
+    if (detailed) {
+      const entry = readTomlAssignment(line);
+      const field = readTomlString(entry);
+      if (entry && LOCAL_SOURCES.has(entry.key)) detailed.local = true;
+      if (field?.key === "package") detailed.name = field.value;
+      if (field?.key === "version") {
+        detailed.version = field;
+        detailed.index = index;
+      }
       continue;
     }
     if (!section) continue;
     const dependency = readCargoDependency(line);
     if (dependency) yield { ...dependency, section, index };
   }
+  const completed = flushDetailed();
+  if (completed) yield completed;
 }
 
 export const parseManifest = (filePath: string, content: string): DependencyManifest => {
