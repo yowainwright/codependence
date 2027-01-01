@@ -156,4 +156,69 @@ pretty_assertions = "1.4.0"
     assert.match(updated, /local = \{ path = "\.\.\/local" \}/);
     assert.match(updated, /pretty_assertions = "1\.4\.1"/);
   });
+
+  test("should read Cargo.toml detailed dependency tables", () => {
+    const content = `[dependencies.serde]
+version = "1.0.190"
+features = ["derive"]
+
+[dependencies.renamed]
+version = "1.0.100"
+package = "serde_json"
+
+[dependencies.local]
+version = "0.1.0"
+path = "../local"
+
+[dev-dependencies.pretty_assertions]
+version = "1.4.0"
+
+[target.'cfg(unix)'.dependencies.nix]
+version = "0.27.1"
+
+[workspace.dependencies.tokio]
+version = "1.32.0"
+`;
+    writeFileSync(cargoPath, content);
+
+    const provider = new RustProvider();
+    const manifest = provider.readManifest(cargoPath);
+
+    assert.deepStrictEqual(manifest.dependencies, {
+      serde: "1.0.190",
+      serde_json: "1.0.100",
+      nix: "0.27.1",
+      tokio: "1.32.0",
+    });
+    assert.deepStrictEqual(manifest.devDependencies, {
+      pretty_assertions: "1.4.0",
+    });
+  });
+
+  test("should update Cargo.toml detailed dependency table versions in place", () => {
+    const content = `[dependencies.serde]
+version = "1.0.190"
+features = ["derive"]
+
+[dependencies.local]
+version = "0.1.0"
+path = "../local"
+`;
+    writeFileSync(cargoPath, content);
+
+    const provider = new RustProvider();
+    provider.writeManifest(cargoPath, {
+      filePath: cargoPath,
+      dependencies: {
+        serde: "1.0.200",
+        local: "9.9.9",
+      },
+      devDependencies: {},
+    });
+
+    const updated = readFileSync(cargoPath, "utf8");
+
+    assert.match(updated, /\[dependencies\.serde\]\nversion = "1\.0\.200"/);
+    assert.match(updated, /\[dependencies\.local\]\nversion = "0\.1\.0"/);
+  });
 });
