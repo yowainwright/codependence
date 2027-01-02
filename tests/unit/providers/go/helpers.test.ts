@@ -103,6 +103,21 @@ require github.com/joho/godotenv v1.5.1
 
     assert.deepStrictEqual(result, { "github.com/pkg": "v1.0.0" });
   });
+
+  test("handles single require statement with a trailing comment", () => {
+    const content =
+      "module example.com/app\n\n" +
+      "go 1.21\n\n" +
+      "require github.com/pkg v1.0.0 // indirect\n" +
+      "require github.com/other v2.0.0\n";
+
+    const result = parseSingleRequires(content);
+
+    assert.deepStrictEqual(result, {
+      "github.com/pkg": "v1.0.0",
+      "github.com/other": "v2.0.0",
+    });
+  });
 });
 
 describe("buildRequireBlock", () => {
