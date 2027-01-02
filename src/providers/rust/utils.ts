@@ -195,8 +195,14 @@ const readCargoDependency = (entry: TomlAssignment | null) => {
   const alias = unquoteTomlKey(entry.key);
   if (!isCargoPackageName(alias)) return null;
   if (entry.value.startsWith("{")) return readInlineDependency(entry, alias);
-  const version = readTomlString(entry);
+  const version = readCargoVersion(entry);
   return version ? { alias, name: alias, version, registry: "" } : null;
+};
+
+const readCargoVersion = (entry: TomlAssignment | null | undefined) => {
+  const version = readTomlString(entry);
+  const compound = version?.value.includes(",");
+  return compound ? null : version;
 };
 
 const readInlineDependency = ({ value, valueOffset }: TomlAssignment, alias: string) => {
@@ -204,9 +210,7 @@ const readInlineDependency = ({ value, valueOffset }: TomlAssignment, alias: str
   const closed = body && value[body.text.length + 1] === "}";
   if (!closed) return null;
   const fields = tomlParts(body.text, ",", body.offset);
-  const dependency = readCargoFields(fields, alias);
-  const compound = dependency?.version.value.includes(",");
-  return compound ? null : dependency;
+  return readCargoFields(fields, alias);
 };
 
 const readCargoFields = (parts: Iterable<TomlPart>, alias: string) => {
@@ -217,7 +221,7 @@ const readCargoFields = (parts: Iterable<TomlPart>, alias: string) => {
   }
   const local = fields.has("path") || fields.has("git");
   if (local) return null;
-  const version = readTomlString(fields.get("version"));
+  const version = readCargoVersion(fields.get("version"));
   if (!version) return null;
   const fieldValue = (key: string) => readTomlString(fields.get(key))?.value ?? "";
   const name = fieldValue("package") || alias;

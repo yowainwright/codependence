@@ -308,28 +308,42 @@ const compareSection = (
   sectionVersions: Record<string, readonly string[]> = {},
 ): DepToUpdateItem[] => {
   if (!dependencies) return [];
-  const resolved = manifest.resolvedDependencyVersions;
+  const { dependencyVersions, resolvedDependencyVersions: resolved } = manifest;
   const byName = new Map<string, DepToUpdateItem[]>();
   const updates: DepToUpdateItem[] = [];
   Object.entries(dependencies).forEach(([name, version]) => {
-    const target = context.targets[name];
     const perVersion = resolved && Object.hasOwn(resolved, name);
     if (perVersion) {
-      const entries = sectionVersionTargets(resolved[name], sectionVersions[name]);
+      const currentVersions = Object.hasOwn(sectionVersions, name)
+        ? sectionVersions[name]
+        : undefined;
+      const entries = sectionVersionTargets(resolved[name], currentVersions);
       byName.set(name, compareResolved(name, entries, context));
       if (entries.length) return;
     }
-    if (target === undefined) return;
-    const versions = manifest.dependencyVersions?.[name];
-    const { current, preview } = recordedVersions(versions, version, target);
-    const update = compareDependency(name, { current, preview, latest: target }, context);
-    if (perVersion) return;
-    if (update) updates[updates.length] = update;
+    const update = comparePrimaryVersion(name, version, dependencyVersions, context);
+    const useUpdate = update && !perVersion;
+    if (useUpdate) updates[updates.length] = update;
   });
   if (!resolved) return updates;
   if (!byName.size) return updates;
   const changes = Object.keys(resolved).flatMap((name) => byName.get(name) ?? []);
   return updates.concat(changes);
+};
+
+const comparePrimaryVersion = (
+  name: string,
+  version: string,
+  dependencyVersions: DependencySections["dependencyVersions"],
+  context: DependencyUpdateContext,
+): DepToUpdateItem | undefined => {
+  if (!Object.hasOwn(context.targets, name)) return;
+  const latest = context.targets[name];
+  if (latest === undefined) return;
+  const hasRecorded = dependencyVersions && Object.hasOwn(dependencyVersions, name);
+  const versions = hasRecorded ? dependencyVersions[name] : undefined;
+  const { current, preview } = recordedVersions(versions, version, latest);
+  return compareDependency(name, { current, preview, latest }, context);
 };
 
 const sectionVersionTargets = (

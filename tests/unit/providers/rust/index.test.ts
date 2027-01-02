@@ -57,7 +57,13 @@ describe("RustProvider", () => {
     const version = await provider.getLatestVersion("serde");
 
     assert.strictEqual(version, "1.0.210");
-    assertCalledWith(execMock, "cargo", ["search", "serde", "--limit", "1"]);
+    assertCalledWith(execMock, "cargo", [
+      "search",
+      "serde",
+      "--limit",
+      "1",
+      "--registry=crates-io",
+    ]);
   });
 
   test("should read latest version for normalized cargo package names", async () => {

@@ -1516,11 +1516,15 @@ const matchingVersions = (
 };
 
 const manifestVersionsFor = (manifest: DependencyManifest, packageName: string): string[] => {
-  const recordedVersions = manifest.dependencyVersions?.[packageName];
-  if (recordedVersions) return recordedVersions.slice();
+  const recordedVersions = manifest.dependencyVersions;
+  const hasRecorded = recordedVersions && Object.hasOwn(recordedVersions, packageName);
+  if (hasRecorded) return recordedVersions[packageName].slice();
 
   const versions = DEP_SECTIONS.flatMap((section) => {
-    const version = manifest[section]?.[packageName];
+    const dependencies = manifest[section];
+    const declared = dependencies && Object.hasOwn(dependencies, packageName);
+    if (!declared) return [];
+    const version = dependencies[packageName];
     return version ? [version] : [];
   });
   return Array.from(new Set(versions));
